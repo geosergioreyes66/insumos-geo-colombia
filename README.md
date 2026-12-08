@@ -66,8 +66,6 @@ Necesita conexión a internet: todo se consulta en línea, en los servicios de c
 - Servicio Geológico Colombiano: servicios ArcGIS REST (`srvags.sgc.gov.co`) y repositorio de planchas
   (`recordcenter.sgc.gov.co`).
 - Instituto Geográfico Agustín Codazzi: `mapas.igac.gov.co`.
-- Modelos de elevación: teselas Global Mapper Grid (`.gmg`) de Blue Marble Geographics, leídas con un lector propio
-  (`gmg.py`).
 
 ## Comentarios y errores
 
