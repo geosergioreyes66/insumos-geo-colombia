@@ -234,6 +234,9 @@ def leer(ruta_kmz):
     return salida
 
 
+RES_MIN_DIBUJO = 4.5e-5   # grados por píxel (~5 m): las imágenes del KMZ nunca se recortan más finas que esto
+
+
 def dibujo_sgc(ruta_kmz, area, carpeta, n, sin=("unidades geologicas",), partes=("geologia", "estructural")):
     """Dibujo oficial del SGC que trae el KMZ: ArcGIS exporta cada capa también como imagen PNG transparente
     puesta en su sitio (GroundOverlay «Fallas: Composite»…), con los triángulos, flechas y rayas tal como en el
@@ -273,9 +276,20 @@ def dibujo_sgc(ruta_kmz, area, carpeta, n, sin=("unidades geologicas",), partes=
                     except OSError:                   # abierto en QGIS: otro nombre
                         tif = tif[:-4] + f"_{int(time.time())}.tif"
                 alfa = ds.GetRasterBand(ds.RasterCount).GetColorInterpretation() == gdal.GCI_AlphaBand
+                # Solo el pedazo común entre la imagen y el área: con cropToCutline la salida tomaba toda el área
+                # (12 planchas) a la resolución de la imagen. Y nunca más fino que ~5 m: la 430 trae «Rasgos
+                # geomorfológicos» de 1 km en 4096 px (0,3 m/px) y salía un TIFF de 700.000 × 540.000 px.
+                ca = area.boundingBox()
+                x0, x1 = max(o, ca.xMinimum()), min(e, ca.xMaximum())
+                y0, y1 = max(s, ca.yMinimum()), min(nn, ca.yMaximum())
+                if x0 >= x1 or y0 >= y1:
+                    continue
+                rx = max((e - o) / ds.RasterXSize, RES_MIN_DIBUJO)
+                ry = max((nn - s) / ds.RasterYSize, RES_MIN_DIBUJO)
                 sal = gdal.Warp(tif, ds, format="GTiff", dstSRS="EPSG:4326", cutlineWKT=area.asWkt(),
-                                cutlineSRS="EPSG:4686", cropToCutline=True, dstAlpha=not alfa,
-                                resampleAlg="near", creationOptions=["COMPRESS=DEFLATE", "TILED=YES"])
+                                cutlineSRS="EPSG:4686", outputBounds=[x0, y0, x1, y1], xRes=rx, yRes=ry,
+                                dstAlpha=not alfa, resampleAlg="near",
+                                creationOptions=["COMPRESS=DEFLATE", "TILED=YES"])
                 if sal is None:
                     continue
                 sal.BuildOverviews("NEAREST", [2, 4, 8])
