@@ -747,7 +747,12 @@ class TareaDescarga(QgsTask):
         import shutil
         if os.path.exists(ruta) and os.path.getsize(ruta) > 1000:
             return True
-        copia = os.path.join(self.cache_pdf, os.path.basename(ruta)) if self.cache_pdf else None
+        # La copia lleva el nombre del archivo del SGC: si el índice cambia de PDF (la 10 tenía el de la 10 BIS),
+        # no se reusa el viejo guardado con el mismo número de plancha.
+        import re
+        origen = re.sub(r"[^\w.-]", "_", url.strip().rsplit("/", 1)[-1])
+        copia = (os.path.join(self.cache_pdf, os.path.basename(ruta)[:-4] + "__" + origen)
+                 if self.cache_pdf else None)
         if copia and os.path.exists(copia) and os.path.getsize(copia) > 1000:
             shutil.copyfile(copia, ruta)          # ya se bajó en una vista anterior
             return True

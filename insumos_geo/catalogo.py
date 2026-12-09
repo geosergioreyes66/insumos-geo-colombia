@@ -84,9 +84,12 @@ ELEMENTOS = [
 GRUPOS = [
     ("Geología (SGC, Mapa Geológico de Colombia 2023, 1:1.000.000)", [
         dict(clave="geo_uc", nombre="Unidades cronoestratigráficas", url=MGC23 + "733",
-             titulo="SimboloUC", desc="Descripcion", extra=["Edad", "Comentarios", "CodigoUC"]),
-        dict(clave="geo_fallas", nombre="Fallas", url=MGC23 + "704", titulo="NombreFalla", desc="Tipo", extra=[]),
-        dict(clave="geo_pliegues", nombre="Pliegues", url=MGC23 + "703", titulo="NombrePliegue", desc="Tipo", extra=[]),
+             titulo="SimboloUC", desc="Descripcion", extra=["Edad", "Comentarios", "CodigoUC"],
+             colores="mgc2023_colores.json"),
+        dict(clave="geo_fallas", nombre="Fallas", url=MGC23 + "704", titulo="NombreFalla", desc="Tipo", extra=[],
+             lineas=("mgc2023_lineas.json", "Fallas")),
+        dict(clave="geo_pliegues", nombre="Pliegues", url=MGC23 + "703", titulo="NombrePliegue", desc="Tipo", extra=[],
+             lineas=("mgc2023_lineas.json", "Pliegues")),
     ]),
     ("Geología (SGC, Mapa Geológico de Colombia 2007, 1:1.000.000; la del menú Fuentes libres)", [
         dict(clave="mgc07_uc", nombre="Unidades cronoestratigráficas 2007", url=MGC07 + "24",
@@ -94,9 +97,11 @@ GRUPOS = [
              alias={"MGUCR_SIMBL": "Símbolo", "MGCUCR_DESCR": "Descripción",
                     "MAPA_PDF": "Mapa en PDF (enlace antiguo de INGEOMINAS; los PDF vigentes están en «Planchas»)"}),
         dict(clave="mgc07_fallas", nombre="Fallas 2007", url=MGC07 + "8", titulo="MGFG_NOMBR_FALLA",
-             desc="MGPST_TIPO_FALLA", extra=["MGPST_ACTV_FALLA", "EDA_CODG_EDAD"], ocultar=["MGFG_CODG_FGE", "NFG_CODG_NOMB"]),
+             desc="MGPST_TIPO_FALLA", extra=["MGPST_ACTV_FALLA", "EDA_CODG_EDAD"], ocultar=["MGFG_CODG_FGE", "NFG_CODG_NOMB"],
+             lineas=("mgc2023_lineas.json", "Fallas")),
         dict(clave="mgc07_pliegues", nombre="Pliegues 2007", url=MGC07 + "9", titulo="MGPLI_NOMB_PLIEG",
-             desc="MGPST_TIPO_PLIEG", extra=["MGPST_CARCT_PLIEG", "EDA_CODG_EDAD"], ocultar=["MGPLI_CODG_PLIEG"]),
+             desc="MGPST_TIPO_PLIEG", extra=["MGPST_CARCT_PLIEG", "EDA_CODG_EDAD"], ocultar=["MGPLI_CODG_PLIEG"],
+             lineas=("mgc2023_lineas.json", "Pliegues")),
     ]),
     ("Geología más detallada (SGC)", [
         dict(clave="agc_uc", nombre="Unidades cronoestratigráficas, Atlas Geológico 1:500.000", url=AGC + "13",

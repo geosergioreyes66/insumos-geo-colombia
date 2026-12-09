@@ -158,6 +158,187 @@ def copiar_estilo(qcapa, renderer_servicio, campo_presente=None, valores=None):
     qcapa.setRenderer(r)
 
 
+
+def _fuente_lista(familia):
+    """Deja disponible en QGIS la fuente de los símbolos (Wingdings viene con Windows; «ESRI Default Marker» se
+    busca en ArcGIS Pro o en las fuentes que publica el SGC)."""
+    from qgis.PyQt.QtGui import QFontDatabase
+    if familia in QFontDatabase.families():
+        return True
+    try:
+        from .fuentes_pdf import buscar
+        ruta = buscar(familia)
+    except Exception:
+        ruta = None
+    return bool(ruta) and QFontDatabase.addApplicationFont(ruta) >= 0
+
+
+def _simbolo_oficial(capas):
+    """Símbolo de QGIS con las capas del MXD (de arriba hacia abajo en el MXD; QGIS las quiere al revés): color de
+    fondo, achurados (líneas) y tramas de caracteres repetidos (cruces, puntos, «v»…). Medidas en puntos."""
+    from qgis.core import (QgsFillSymbol, QgsFontMarkerSymbolLayer, QgsLinePatternFillSymbolLayer, QgsLineSymbol,
+                           QgsMarkerSymbol, QgsPointPatternFillSymbolLayer, QgsSimpleFillSymbolLayer,
+                           QgsSimpleLineSymbolLayer, Qgis)
+    from qgis.PyQt.QtCore import Qt
+    pt = Qgis.RenderUnit.Points
+    s = QgsFillSymbol()
+    s.deleteSymbolLayer(0)
+    for c in reversed(capas):
+        color = QColor(*c["color"]) if c.get("color") else QColor(0, 0, 0)
+        if c["tipo"] == "relleno":
+            l = QgsSimpleFillSymbolLayer(color, Qt.BrushStyle.SolidPattern, color, Qt.PenStyle.NoPen)
+        elif c["tipo"] == "borde":
+            l = QgsSimpleFillSymbolLayer(color, Qt.BrushStyle.NoBrush, color, Qt.PenStyle.SolidLine, c.get("ancho", 0.16))
+            l.setStrokeWidthUnit(pt)
+        elif c["tipo"] == "achurado":
+            l = QgsLinePatternFillSymbolLayer()
+            l.setLineAngle(c.get("angulo", 0))
+            l.setDistance(c.get("separacion", 3)); l.setDistanceUnit(pt)
+            l.setOffset(c.get("desfase", 0)); l.setOffsetUnit(pt)
+            linea = QgsSimpleLineSymbolLayer(color, c.get("ancho", 0.4))
+            linea.setWidthUnit(pt)
+            l.setSubSymbol(QgsLineSymbol([linea]))
+        elif c["tipo"] == "caracter":
+            if not _fuente_lista(c.get("fuente", "")):
+                continue
+            m = QgsFontMarkerSymbolLayer(c["fuente"], chr(int(c["codigo"])), c.get("tam", 4), color)
+            m.setSizeUnit(pt)
+            l = QgsPointPatternFillSymbolLayer()
+            l.setDistanceX(c.get("paso_x", 7)); l.setDistanceY(c.get("paso_y", 7))
+            l.setDistanceXUnit(pt); l.setDistanceYUnit(pt)
+            l.setOffsetX(c.get("desfase_x", 0)); l.setOffsetY(c.get("desfase_y", 0))
+            l.setOffsetXUnit(pt); l.setOffsetYUnit(pt)
+            l.setSubSymbol(QgsMarkerSymbol([m]))
+        else:
+            continue
+        s.appendSymbolLayer(l)
+    return s if s.symbolLayerCount() else None
+
+
+def colores_oficiales(qcapa, archivo):
+    """Pone a cada unidad el símbolo del mapa oficial impreso: color de fondo, achurados y tramas. El servicio del
+    SGC (Mapa Geológico de Colombia 2023) publica otro color: en 143 de sus 194 unidades no coincide con el MXD
+    oficial (en las unidades con trama pone el color de la trama como fondo) y no trae las tramas.
+    'archivo': JSON del plugin {símbolo: [capas]} sacado del MXD (inventario_planchas/mgc2023)."""
+    import os
+    r = qcapa.renderer()
+    if r is None or r.type() != "categorizedSymbol":
+        return
+    try:
+        with open(os.path.join(os.path.dirname(__file__), archivo), encoding="utf-8") as fh:
+            tabla = json.load(fh)
+    except (OSError, ValueError):
+        return
+    for i, c in enumerate(r.categories()):
+        capas = tabla.get(str(c.value()))
+        s = _simbolo_oficial(capas) if capas else None
+        if s is not None:
+            r.updateCategorySymbol(i, s)
+    qcapa.triggerRepaint()
+
+def _linea_oficial(capas):
+    """Símbolo de línea de QGIS con las capas del MXD oficial (fallas y pliegues): líneas con sus guiones y
+    caracteres de fuentes ESRI repetidos a lo largo de la línea (dientes, flechas) o en puntos fijos (0 = inicio,
+    0,5 = mitad, 1 = final: el símbolo del pliegue y sus cabeceos). Medidas en puntos."""
+    from qgis.core import (QgsFontMarkerSymbolLayer, QgsLineSymbol, QgsMarkerLineSymbolLayer, QgsMarkerSymbol,
+                           QgsSimpleLineSymbolLayer, Qgis)
+    pt = Qgis.RenderUnit.Points
+    s = QgsLineSymbol()
+    s.deleteSymbolLayer(0)
+    donde = {0: Qgis.MarkerLinePlacement.FirstVertex, 1: Qgis.MarkerLinePlacement.LastVertex}
+    for c in reversed(capas):
+        color = QColor(*c.get("color", [0, 0, 0]))
+        if c["tipo"] == "linea":
+            l = QgsSimpleLineSymbolLayer(color, c.get("ancho", 0.5))
+            l.setWidthUnit(pt)
+            if c.get("guiones"):
+                l.setUseCustomDashPattern(True)
+                l.setCustomDashVector([float(x) for x in c["guiones"]])
+                l.setCustomDashPatternUnit(pt)
+        elif c["tipo"] == "caracter":
+            if not _fuente_lista(c["fuente"]):
+                continue
+            m = QgsFontMarkerSymbolLayer(c["fuente"], chr(int(c["codigo"])), c.get("tam", 8), color, -c.get("giro", 0))
+            m.setSizeUnit(pt)
+            l = QgsMarkerLineSymbolLayer(True)
+            if "posiciones" in c:
+                lugares = Qgis.MarkerLinePlacements()
+                for pos in c["posiciones"]:
+                    lugares |= donde.get(pos, Qgis.MarkerLinePlacement.CentralPoint)
+                l.setPlacements(lugares)
+            else:
+                l.setPlacements(Qgis.MarkerLinePlacements(Qgis.MarkerLinePlacement.Interval))
+                l.setInterval(c.get("intervalo", 20)); l.setIntervalUnit(pt)
+                l.setOffsetAlongLine(c.get("inicio", 0)); l.setOffsetAlongLineUnit(pt)
+                l.setOffset(-c.get("desplazado", 0)); l.setOffsetUnit(pt)
+            l.setSubSymbol(QgsMarkerSymbol([m]))
+        else:
+            continue
+        s.appendSymbolLayer(l)
+    return s if s.symbolLayerCount() else None
+
+
+def lineas_oficiales(qcapa, archivo, grupo):
+    """Fallas o pliegues con el símbolo del mapa oficial impreso (MXD del SGC), por el campo «Tipo». 'grupo':
+    «Fallas» o «Pliegues» dentro del JSON del plugin."""
+    import os
+    r = qcapa.renderer()
+    if r is None or r.type() != "categorizedSymbol":
+        return
+    try:
+        with open(os.path.join(os.path.dirname(__file__), archivo), encoding="utf-8") as fh:
+            tabla = json.load(fh).get(grupo, {})
+    except (OSError, ValueError):
+        return
+    for i, c in enumerate(r.categories()):
+        capas = tabla.get(str(c.value())) or _componer_linea(tabla, c.label() or str(c.value()))
+        s = _linea_oficial(capas) if capas else None
+        if s is not None:
+            r.updateCategorySymbol(i, s)
+    qcapa.triggerRepaint()
+
+
+GUIONES = {"cubiert": [0.18, 2.34], "inferid": [5.5, 3.3]}
+
+
+def _componer_linea(tabla, texto):
+    """Símbolo de un tipo que el mapa 2023 no tiene (el de 2007 trae códigos y más variantes: «Falla normal
+    inferida», «Sinclinal volcado con cabeceo cubierto», «Anticlinal con flancos invertidos»…): se arma con las
+    piezas del 2023. Base (falla de cierto tipo, anticlinal o sinclinal, volcado o no) + cabeceos + trazo de la
+    línea (cubierta = punteada, inferida = trazos). Devuelve None si no reconoce el tipo."""
+    import copy
+    import unicodedata
+    t = "".join(ch for ch in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(ch) != "Mn")
+    t = t.replace("invetidos", "invertidos").replace("volcaco", "volcado")
+    claves = {"".join(ch for ch in unicodedata.normalize("NFD", k.lower()) if unicodedata.category(ch) != "Mn"): k
+              for k in tabla}
+    trazo = next((g for k, g in GUIONES.items() if k in t), None)
+    base_txt = t
+    for k in ("cubierta", "cubierto", "inferida", "inferido"):
+        base_txt = base_txt.replace(" " + k, "")
+    if "pliegue" in t or "anticlinal" in t or "sinclinal" in t:
+        clase = "anticlinal" if "anticlinal" in t else "sinclinal"
+        volcado = "volcado" in t or "flancos invertidos" in t
+        cabeceo = "doble cabeceo" if "doble cabeceo" in t else ("cabeceo" if "cabeceo" in t else "")
+        base = claves.get(f"{clase} volcado" if volcado else clase)
+        if not base:
+            return None
+        capas = copy.deepcopy(tabla[base])
+        if cabeceo:
+            con = claves.get(f"{clase} con {cabeceo}")
+            if con:
+                capas = [x for x in copy.deepcopy(tabla[con]) if x["tipo"] == "caracter" and x.get("codigo") == 40] + capas
+    else:
+        base = claves.get(base_txt)
+        if not base:
+            return None
+        capas = copy.deepcopy(tabla[base])
+    if trazo:
+        for x in capas:
+            if x["tipo"] == "linea":
+                x["guiones"] = trazo
+    return capas
+
 # ------------------------------------------------------------------ consulta con clic
 def partes_en(capa, xmin, ymin, xmax, ymax):
     """URLs de la capa que tocan esa caja (EPSG:4686). Una capa normal es una sola parte."""

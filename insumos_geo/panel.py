@@ -21,7 +21,8 @@ from qgis.PyQt.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGroupBox, QHB
 from . import carta_colores, catalogo, codigos, simbolos
 from .descarga import TareaDescarga, metadatos
 from .herramientas import HerramientaConsulta, HerramientaDibujo, HerramientaForma, es_poligono
-from .servicios import SRC, ErrorServicio, configurar_capa, consultar_punto, copiar_estilo, html_objeto
+from .servicios import (SRC, ErrorServicio, colores_oficiales, configurar_capa, lineas_oficiales, consultar_punto, copiar_estilo,
+                        html_objeto)
 
 TITULO = "Insumos geo Colombia"
 FILTRO_VECTOR = ("Archivos vectoriales (*.shp *.gpkg *.geojson *.json *.kml *.kmz *.gml *.dxf *.gpx *.tab *.mif "
@@ -683,7 +684,11 @@ class PanelInsumos(QgsDockWidget):
                 continue
             vivo = QgsVectorLayer(f"url='{capa['url']}'", "vivo", "arcgisfeatureserver")
             copiar_estilo(q, vivo.renderer() if vivo.isValid() else None, valores=valores)
+            if capa.get("colores"):
+                colores_oficiales(q, capa["colores"])     # el servicio no trae los colores del mapa impreso
             self._fallas_con_simbolo(q)
+            if capa.get("lineas"):
+                lineas_oficiales(q, *capa["lineas"])      # fallas y pliegues 2023: símbolos del mapa impreso
             if capa.get("contorno"):
                 self._solo_contorno(q, capa["contorno"])
             try:
