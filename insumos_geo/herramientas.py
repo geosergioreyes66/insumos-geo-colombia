@@ -1,5 +1,7 @@
 """Herramientas de mapa del aplicativo: dibujar el área y consultar con clic."""
-from qgis.core import Qgis, QgsGeometry, QgsWkbTypes
+import math
+
+from qgis.core import Qgis, QgsGeometry, QgsPointXY, QgsRectangle, QgsWkbTypes
 from qgis.gui import QgsMapTool, QgsMapToolEmitPoint, QgsRubberBand
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
@@ -74,6 +76,84 @@ class HerramientaDibujo(QgsMapTool):
     def _salir(self, geometria):
         self.banda.reset()
         self.puntos = []
+        self.al_terminar(geometria)
+
+    def deactivate(self):
+        self.banda.reset()
+        super().deactivate()
+
+
+class HerramientaForma(QgsMapTool):
+    """Rectángulo o círculo. Arrastrar con el botón izquierdo (esquina a esquina, o centro hacia afuera) y soltar
+    termina; también vale clic, mover y otro clic. Esc o clic derecho cancela."""
+
+    LADOS_CIRCULO = 72
+
+    def __init__(self, canvas, al_terminar, forma="rectangulo"):
+        super().__init__(canvas)
+        self.canvas, self.al_terminar, self.forma = canvas, al_terminar, forma
+        self.banda = QgsRubberBand(canvas, _POLIGONO if _POLIGONO is not None else QgsWkbTypes.PolygonGeometry)
+        self.banda.setColor(QColor(230, 30, 30, 200))
+        self.banda.setFillColor(QColor(230, 30, 30, 45))
+        self.banda.setWidth(2)
+        self.inicio, self.inicio_px, self.arrastro = None, None, False
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def geometria(self, a, b):
+        """Polígono del rectángulo (esquinas a y b) o del círculo (centro a, borde en b), en unidades del mapa."""
+        if self.forma == "circulo":
+            r = ((b.x() - a.x()) ** 2 + (b.y() - a.y()) ** 2) ** 0.5
+            if r <= 0:
+                return None
+            return QgsGeometry.fromPolygonXY([[
+                QgsPointXY(a.x() + r * math.cos(2 * math.pi * i / self.LADOS_CIRCULO),
+                           a.y() + r * math.sin(2 * math.pi * i / self.LADOS_CIRCULO))
+                for i in range(self.LADOS_CIRCULO)]])
+        if a.x() == b.x() or a.y() == b.y():
+            return None
+        return QgsGeometry.fromRect(QgsRectangle(a, b))
+
+    def _redibujar(self, punto):
+        g = self.geometria(self.inicio, punto) if self.inicio is not None else None
+        if g is None:
+            self.banda.reset(_POLIGONO if _POLIGONO is not None else QgsWkbTypes.PolygonGeometry)
+        else:
+            self.banda.setToGeometry(g, None)
+
+    def canvasPressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.inicio is None:
+            self.inicio, self.inicio_px, self.arrastro = self.toMapCoordinates(e.pos()), e.pos(), False
+        else:                                    # segundo clic (modo clic, mover, clic)
+            self._terminar(self.toMapCoordinates(e.pos()))
+
+    def canvasMoveEvent(self, e):
+        if self.inicio is None:
+            return
+        if (e.pos() - self.inicio_px).manhattanLength() > 4 and e.buttons() & Qt.MouseButton.LeftButton:
+            self.arrastro = True
+        self._redibujar(self.toMapCoordinates(e.pos()))
+
+    def canvasReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.RightButton:
+            self._salir(None)
+        elif e.button() == Qt.MouseButton.LeftButton and self.inicio is not None and self.arrastro:
+            self._terminar(self.toMapCoordinates(e.pos()))
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self._salir(None)
+
+    def _terminar(self, punto):
+        g = self.geometria(self.inicio, punto)
+        if g is None or g.area() <= 0:           # clic sin mover: se sigue esperando
+            return
+        self._salir(g)
+
+    def _salir(self, geometria):
+        self.banda.reset()
+        self.inicio, self.arrastro = None, False
         self.al_terminar(geometria)
 
     def deactivate(self):

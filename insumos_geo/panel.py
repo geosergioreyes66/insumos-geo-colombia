@@ -13,13 +13,14 @@ from qgis.core import (Qgis, QgsApplication, QgsCategorizedSymbolRenderer, QgsCo
 from qgis.gui import QgsCollapsibleGroupBox, QgsDockWidget, QgsFileWidget, QgsMapLayerComboBox
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+from qgis.PyQt.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMenu,
+                                 QMessageBox,
                                  QProgressBar, QPushButton, QRadioButton, QScrollArea, QTextBrowser, QTreeWidget,
                                  QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import carta_colores, catalogo, codigos, simbolos
 from .descarga import TareaDescarga, metadatos
-from .herramientas import HerramientaConsulta, HerramientaDibujo, es_poligono
+from .herramientas import HerramientaConsulta, HerramientaDibujo, HerramientaForma, es_poligono
 from .servicios import SRC, ErrorServicio, configurar_capa, consultar_punto, copiar_estilo, html_objeto
 
 TITULO = "Insumos geo Colombia"
@@ -83,7 +84,7 @@ class PanelInsumos(QgsDockWidget):
         v = QVBoxLayout(g1)
         self.a_pantalla = QRadioButton("Lo que se ve en la pantalla")
         self.a_archivo = QRadioButton("Una capa del proyecto o un archivo (shp, gpkg, kml…)")
-        self.a_dibujo = QRadioButton("Dibujarla en el mapa (a mano alzada o con clics)")
+        self.a_dibujo = QRadioButton("Dibujarla en el mapa (a mano alzada, rectángulo o círculo)")
         grupo = QButtonGroup(self)
         for b in (self.a_pantalla, self.a_archivo, self.a_dibujo):
             grupo.addButton(b)
@@ -111,7 +112,11 @@ class PanelInsumos(QgsDockWidget):
         fila = QHBoxLayout()
         fila.setContentsMargins(18, 0, 0, 0)
         self.b_dibujar = QPushButton("Dibujar…")
-        self.b_dibujar.clicked.connect(self._dibujar)
+        menu = QMenu(self.b_dibujar)
+        for texto, forma in (("A mano alzada o con clics", "mano"), ("Rectángulo", "rectangulo"),
+                             ("Círculo", "circulo")):
+            menu.addAction(texto).triggered.connect(lambda _=False, f=forma: self._dibujar(f))
+        self.b_dibujar.setMenu(menu)
         fila.addWidget(self.b_dibujar)
         fila.addStretch(1)
         v.addLayout(fila)
@@ -233,14 +238,23 @@ class PanelInsumos(QgsDockWidget):
             self.a_archivo.setChecked(True)
         self._actualizar_area()
 
-    def _dibujar(self):
+    def _dibujar(self, forma="mano"):
         self.b_consultar.setChecked(False)
-        self.herr_anterior = self.canvas.mapTool()
-        self.herr_dibujo = HerramientaDibujo(self.canvas, self._dibujo_terminado)
+        herr = self.canvas.mapTool()
+        if not isinstance(herr, (HerramientaDibujo, HerramientaForma)):   # al cambiar de forma, volver a la de antes
+            self.herr_anterior = herr
+        if forma == "mano":
+            self.herr_dibujo = HerramientaDibujo(self.canvas, self._dibujo_terminado)
+            aviso = ("Arrastre con el botón izquierdo (mano alzada) o haga clics. Clic derecho o doble clic: terminar · "
+                     "Retroceso: borrar el último punto · Esc: cancelar.")
+        else:
+            self.herr_dibujo = HerramientaForma(self.canvas, self._dibujo_terminado, forma)
+            aviso = ("Arrastre de una esquina a la otra (o clic, mover y clic). Esc o clic derecho: cancelar."
+                     if forma == "rectangulo" else
+                     "Arrastre desde el centro hacia afuera (o clic en el centro, mover y clic). "
+                     "Esc o clic derecho: cancelar.")
         self.canvas.setMapTool(self.herr_dibujo)
-        self.iface.messageBar().pushMessage(
-            TITULO, "Arrastre con el botón izquierdo (mano alzada) o haga clics. Clic derecho o doble clic: terminar · "
-                    "Retroceso: borrar el último punto · Esc: cancelar.", Qgis.MessageLevel.Info, 15)
+        self.iface.messageBar().pushMessage(TITULO, aviso, Qgis.MessageLevel.Info, 15)
 
     def _dibujo_terminado(self, geometria):
         if self.herr_anterior is not None:
