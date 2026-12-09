@@ -372,6 +372,8 @@ class TareaDescarga(QgsTask):
                             not any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
                         self._rumbos_e00(n, c)      # sin geodatabase (la 280): la cobertura vieja dms_t.e00
                     self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
+                    if "estructural" in kmz_plancha.tabla(c["nombre"]):
+                        self._rumbo_desde_icono(c)  # lo que siga sin rumbo: del ángulo del ícono (sin buzamiento)
                 hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
                 if c["tipo"] == "punto" and hrefs:
                     # el ícono del SGC de cada punto (ya girado): algunas planchas, como la 97, no traen rumbo
@@ -681,6 +683,30 @@ class TareaDescarga(QgsTask):
             if celdas and cerca >= 0.5 * len(c["objetos"]):
                 self.rumbos_gdb[n] = celdas
                 return
+
+    @staticmethod
+    def _rumbo_desde_icono(c):
+        """ArcGIS exporta al KMZ un ícono PNG por cada ángulo del dato estructural y lo nombra
+        «Layer0_Symbol_<id>_<ángulo>.png», con ángulo = 360 − RUM (comprobado en los 79 puntos de la 280 contra
+        su cobertura E00). A los puntos sin rumbo se les pone Rumbo = (360 − ángulo) % 360, sin buzamiento: el
+        KMZ no lo trae y las geodatabases de esas planchas (.mdb) el SGC no las deja bajar (411). Solo si los
+        ángulos varían: si todos son 0, los íconos no estaban girados y no dicen nada."""
+        import re
+        angulos = {}
+        for i, (_, atr, _) in enumerate(c["objetos"]):
+            if str(atr.get("Rumbo") or "").strip():
+                continue
+            m = re.search(r"_Symbol_[0-9A-Fa-f]+_(\d+)\.png$", atr.get("__icono") or "")
+            if m:
+                angulos[i] = int(m.group(1))
+        if len(set(angulos.values())) < 2:
+            return 0
+        for i, ang in angulos.items():
+            atr = c["objetos"][i][1]
+            atr["Rumbo"] = str((360 - ang) % 360)
+            atr.setdefault("Buzamiento", "")
+        c["campos"] += [k for k in ("Rumbo", "Buzamiento") if k not in c["campos"]]
+        return len(angulos)
 
     @staticmethod
     def _mas_cercano(celdas, g, tolerancia=15.0):

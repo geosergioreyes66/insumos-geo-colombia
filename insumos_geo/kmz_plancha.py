@@ -22,6 +22,11 @@ NOMBRES = {
     "contactos": "Contactos", "lineamientos": "Lineamientos", "isogradas": "Isogradas",
     "datos estructurales": "Datos estructurales", "estaciones de campo": "Estaciones de campo",
     "rasgos geomorfologicos": "Rasgos geomorfológicos",
+    # nombres de las planchas de 2010 en adelante (411, 412, 430, 431, 448, 449, 465): sin esto la capa no se
+    # reconocía como estructural y sus códigos se leían con la tabla de otros puntos (500000 «diaclasa
+    # inclinada» salía como «localidad fosilífera», con su @)
+    "datos de medidas de estructuras": "Datos estructurales",
+    "rasgos geomorfologicos puntuales": "Rasgos geomorfológicos",
 }
 
 
