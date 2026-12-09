@@ -80,6 +80,11 @@ class PanelInsumos(QgsDockWidget):
         caja = QVBoxLayout(cuerpo)
         caja.setContentsMargins(6, 6, 6, 6)
 
+        # ---------------- aviso de versión nueva (escondido hasta que GitHub diga que la hay)
+        from . import actualizacion, apoyo
+        self.franja_version = actualizacion.FranjaActualizacion(apoyo._version())
+        caja.addWidget(self.franja_version)
+
         # ---------------- 1. Área de trabajo
         g1 = _seccion("1. Área de trabajo")
         v = QVBoxLayout(g1)
@@ -222,6 +227,7 @@ class PanelInsumos(QgsDockWidget):
         rollo.setWidget(cuerpo)
         self.setWidget(rollo)
         self._actualizar_area()
+        self.franja_version.revisar()              # pregunta a GitHub sin bloquear (una vez al día)
 
     # ============================================================== área
     def _capa_elegida(self, capa):
@@ -993,6 +999,10 @@ class PanelInsumos(QgsDockWidget):
     def cerrar(self):
         try:
             self.ajuste.cerrar()
+        except Exception:
+            pass
+        try:
+            self.franja_version.cancelar()
         except Exception:
             pass
         for h in (self.herr_dibujo, self.herr_consulta):
