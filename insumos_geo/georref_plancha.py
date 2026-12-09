@@ -457,8 +457,11 @@ def georreferenciar(pdf, geom4686, salida):
     aviso = "; ".join(a for a in (aviso, aviso2) if a)
     k = DPI_SALIDA / 72.0
     pad = 14                                             # margen para afinar los bordes a la resolución final
+    # la imagen final se dibuja con las fuentes de símbolos incrustadas (si no, GDAL pone «¢», «~», «O»… en lugar
+    # de los datos estructurales); la ubicación se calculó con el PDF original, así que no cambia
+    from .fuentes_pdf import con_fuentes
     with _SinQuejas():
-        ds = gdal.OpenEx(pdf, gdal.OF_RASTER, open_options=[f"DPI={DPI_SALIDA}"])
+        ds = gdal.OpenEx(con_fuentes(pdf), gdal.OF_RASTER, open_options=[f"DPI={DPI_SALIDA}"])
     c0, f0 = max(0, int(round(x0 * k)) - pad), max(0, int(round(y0 * k)) - pad)
     c1 = min(ds.RasterXSize, int(round(x1 * k)) + pad)
     f1 = min(ds.RasterYSize, int(round(y1 * k)) + pad)
