@@ -72,6 +72,15 @@ Necesita conexión a internet: todo se consulta en línea, en los servicios de c
 Si algo no funciona o falta una capa, abra un [issue](https://github.com/geosergioreyes66/insumos-geo-colombia/issues)
 con la plancha o el área que estaba consultando y el mensaje de QGIS.
 
+## Apoye el proyecto
+
+El plugin es gratis. Si le sirve, puede apoyarlo con una donación: ayuda a mantenerlo y a sumar fuentes nuevas.
+
+**[♥ Donar por PayPal](https://www.paypal.com/paypalme/sreyes0612)**
+
+¿Necesita apoyo con sus trámites mineros? **[ORIGENIX Ingeniería y Consultoría](https://origenix.com.co)**:
+formalización minera, gestión ambiental y geociencias.
+
 ## Autor
 
 Sergio Reyes, geólogo. Desarrollado con ayuda de Claude (Anthropic).

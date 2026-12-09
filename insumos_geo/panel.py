@@ -209,6 +209,8 @@ class PanelInsumos(QgsDockWidget):
         self.ajuste = SeccionAjuste(iface, PROP_CLAVE)
         caja.addWidget(self.ajuste)
         caja.addStretch(1)                         # las secciones arriba; el espacio sobrante queda abajo
+        from . import apoyo                        # donación y tarjeta de ORIGENIX, siempre al final
+        caja.addWidget(apoyo.seccion())
         # todo el panel dentro de un área con barra de desplazamiento: así se lee completo aunque la ventana sea baja
         rollo = QScrollArea()
         rollo.setWidgetResizable(True)
@@ -606,6 +608,10 @@ class PanelInsumos(QgsDockWidget):
     def _descarga_terminada(self, ok, t):
         try:
             self._cargar_resultado(t, "Insumos: " + os.path.splitext(os.path.basename(t.ruta))[0])
+            if ok:                                 # después del aviso de capas cargadas, para no taparlo enseguida
+                from qgis.PyQt.QtCore import QTimer
+                from . import apoyo
+                QTimer.singleShot(5000, lambda: apoyo.aviso_descarga(self.iface))
         finally:
             if t in self.tareas:
                 self.tareas.remove(t)
