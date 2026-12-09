@@ -211,6 +211,7 @@ class PanelInsumos(QgsDockWidget):
         caja.addStretch(1)                         # las secciones arriba; el espacio sobrante queda abajo
         from . import apoyo                        # donación y tarjeta de ORIGENIX, siempre al final
         caja.addWidget(apoyo.seccion())
+        caja.addWidget(apoyo.reporte())            # «¿Le dio un error?»: abre el reporte en GitHub
         # todo el panel dentro de un área con barra de desplazamiento: así se lee completo aunque la ventana sea baja
         rollo = QScrollArea()
         rollo.setWidgetResizable(True)
@@ -747,7 +748,15 @@ class PanelInsumos(QgsDockWidget):
                 resumen += (f"; el mapa de la plancha {', '.join(n for n, _ in t.planchas)} quedó en el mapa, "
                             "en su sitio")
         if t.errores:
-            QMessageBox.warning(self, TITULO, resumen + ".\n\nNo se pudo:\n• " + "\n• ".join(t.errores))
+            from . import apoyo
+            apoyo.anotar(t.errores)                    # para el botón «Reportar un error» del final del panel
+            caja = QMessageBox(QMessageBox.Icon.Warning, TITULO,
+                               resumen + ".\n\nNo se pudo:\n• " + "\n• ".join(t.errores), parent=self)
+            reportar = caja.addButton("Reportar este error", QMessageBox.ButtonRole.ActionRole)
+            caja.addButton(QMessageBox.StandardButton.Ok)
+            caja.exec()
+            if caja.clickedButton() is reportar:
+                apoyo.abrir(apoyo.url_reporte())
         else:
             self.iface.messageBar().pushMessage(TITULO, resumen, Qgis.MessageLevel.Success, 10)
 

@@ -40,7 +40,7 @@ geojson, kml/kmz, dxf…) o un polígono dibujado en el mapa, a mano alzada o po
 
 ## Instalación
 
-1. Descargue el zip de la última versión (`insumos_geo-1.6.8.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
+1. Descargue el zip de la última versión (`insumos_geo-1.6.9.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
 2. En QGIS: *Complementos › Administrar e instalar complementos › Instalar a partir de ZIP*, elija el archivo e
    instale.
 3. El panel se abre con su botón en la barra de herramientas o en *Complementos › Insumos geo Colombia*.

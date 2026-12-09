@@ -10,6 +10,7 @@ from qgis.PyQt.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxL
 
 ENLACE_DONAR = "https://www.paypal.com/paypalme/sreyes0612"
 ENLACE_ORIGENIX = "https://origenix.com.co"
+ENLACE_REPORTE = "https://github.com/geosergioreyes66/insumos-geo-colombia/issues/new"
 LOGO = os.path.join(os.path.dirname(__file__), "origenix-logo.png")
 
 _ESTILO_DONAR = ("QPushButton{background:#FFC83D;color:#1a1a1a;border:none;border-radius:10px;padding:9px 12px;"
@@ -71,6 +72,69 @@ def seccion():
     return caja
 
 
+# últimos errores que mostró el panel (los «No se pudo…» de Ver y Descargar), para el reporte
+ULTIMOS_ERRORES = []
+
+
+def anotar(errores):
+    ULTIMOS_ERRORES[:] = [str(e) for e in errores][-15:]
+
+
+def _version():
+    import configparser
+    c = configparser.ConfigParser(interpolation=None)
+    try:
+        c.read(os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8")
+        return c.get("general", "version")
+    except (configparser.Error, OSError):
+        return "?"
+
+
+def url_reporte(errores=None):
+    """Enlace a un reporte nuevo en GitHub con la versión del plugin, de QGIS y del sistema, y los últimos errores
+    ya escritos; el usuario solo cuenta qué estaba haciendo."""
+    import platform
+    from urllib.parse import urlencode
+    errores = list(errores if errores is not None else ULTIMOS_ERRORES)
+    lineas = ["**¿Qué estaba haciendo?** (capas marcadas, área, planchas, botón que pulsó)", "", "",
+              "**¿Qué pasó?** (puede pegar una captura de pantalla aquí)", "", "", "---",
+              f"- Insumos geo Colombia: {_version()}",
+              f"- QGIS: {Qgis.version()}",
+              f"- Sistema: {platform.platform()}"]
+    if errores:
+        lineas += ["", "**Últimos avisos del plugin:**", "```"] + [e[:400] for e in errores] + ["```"]
+    cuerpo = "\n".join(lineas)
+    if len(cuerpo) > 5500:                     # los enlaces muy largos los corta el navegador
+        cuerpo = cuerpo[:5500] + "\n…```"
+    titulo = "Error: " + (errores[-1][:80] if errores else "")
+    return ENLACE_REPORTE + "?" + urlencode({"title": titulo, "body": cuerpo})
+
+
+def reporte():
+    """Aviso para el final del panel: «¿Le dio un error?» con el botón que abre el reporte en GitHub."""
+    caja = QFrame()
+    caja.setObjectName("cajaReporte")
+    caja.setStyleSheet("QFrame#cajaReporte{border:1px solid palette(mid);border-radius:10px;}")
+    v = QVBoxLayout(caja)
+    v.setContentsMargins(10, 8, 10, 8)
+    v.setSpacing(4)
+    texto = QLabel("<b>¿Le dio un error?</b> Cuéntenos qué pasó y lo corregimos en la próxima versión.")
+    texto.setWordWrap(True)
+    texto.setStyleSheet("border:none;")
+    v.addWidget(texto)
+    boton = QPushButton("⚠  Reportar un error")
+    boton.setCursor(Qt.CursorShape.PointingHandCursor)
+    boton.setToolTip("Abre un reporte nuevo en GitHub con la versión del plugin y de QGIS, y los últimos avisos "
+                     "del plugin, ya escritos. Necesita una cuenta de GitHub (gratuita).")
+    boton.clicked.connect(lambda: abrir(url_reporte()))
+    v.addWidget(boton)
+    nota = QLabel("Se abre GitHub con los datos del plugin ya escritos; solo falta contar qué estaba haciendo.")
+    nota.setWordWrap(True)
+    nota.setStyleSheet("border:none;color:palette(mid);font-size:11px;")
+    v.addWidget(nota)
+    return caja
+
+
 def ventana(padre):
     """Ventana que sale al pulsar «Ver en el mapa» o «Descargar recortado» (pedido de Sergio, 9 dic 2026): el
     botón de donar y la tarjeta de ORIGENIX, y «Aceptar» para cerrarla. No es modal: la tarea sigue corriendo."""
@@ -83,6 +147,7 @@ def ventana(padre):
     titulo.setWordWrap(True)
     v.addWidget(titulo)
     v.addWidget(seccion())
+    v.addWidget(reporte())                     # «¿Le dio un error?» también aquí (pedido de Sergio, 9 dic 2026)
     botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
     botones.button(QDialogButtonBox.StandardButton.Ok).setText("Aceptar")
     botones.accepted.connect(d.accept)
