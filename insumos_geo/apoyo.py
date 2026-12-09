@@ -71,11 +71,33 @@ def seccion():
     return caja
 
 
-def aviso_descarga(iface):
-    """Mensaje corto al terminar una descarga, con los dos botones. Se cierra solo a los 20 s."""
+def ventana(padre):
+    """Ventana que sale al pulsar «Ver en el mapa» o «Descargar recortado» (pedido de Sergio, 9 dic 2026): el
+    botón de donar y la tarjeta de ORIGENIX, y «Aceptar» para cerrarla. No es modal: la tarea sigue corriendo."""
+    from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
+    d = QDialog(padre)
+    d.setWindowTitle("Insumos geo Colombia")
+    d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    v = QVBoxLayout(d)
+    titulo = QLabel("<b>Su consulta ya está en camino.</b> Mientras termina:")
+    titulo.setWordWrap(True)
+    v.addWidget(titulo)
+    v.addWidget(seccion())
+    botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+    botones.button(QDialogButtonBox.StandardButton.Ok).setText("Aceptar")
+    botones.accepted.connect(d.accept)
+    v.addWidget(botones)
+    d.setMinimumWidth(400)
+    d.show()
+    return d
+
+
+def aviso_descarga(iface, resumen=None, nivel=Qgis.MessageLevel.Info, segundos=20):
+    """Mensaje al terminar «Ver en el mapa» o «Descargar recortado»: el resumen de lo que se cargó (si lo hay) y
+    la invitación a donar, con los dos botones. Se cierra solo a los 'segundos'."""
     barra = iface.messageBar()
-    m = barra.createMessage("Insumos geo Colombia",
-                            "¿Le sirvió la descarga? El plugin es gratis: puede apoyarlo con una donación.")
+    invitacion = "El plugin es gratis: si le sirvió, puede apoyarlo con una donación."
+    m = barra.createMessage("Insumos geo Colombia", f"{resumen}. {invitacion}" if resumen else invitacion)
     donar = QPushButton("♥ Donar")
     donar.setStyleSheet(_ESTILO_DONAR.replace("padding:9px 12px", "padding:3px 10px"))
     donar.clicked.connect(lambda: abrir(ENLACE_DONAR))
@@ -84,4 +106,4 @@ def aviso_descarga(iface):
     ir.setStyleSheet(_ESTILO_IR.replace("padding:8px 12px", "padding:3px 10px").replace("16px", "10px"))
     ir.clicked.connect(lambda: abrir(ENLACE_ORIGENIX))
     m.layout().addWidget(ir)
-    barra.pushWidget(m, Qgis.MessageLevel.Info, 20)
+    barra.pushWidget(m, nivel, segundos)

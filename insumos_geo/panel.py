@@ -429,6 +429,19 @@ class PanelInsumos(QgsDockWidget):
                 TITULO, "Trayendo también el mapa geológico en PDF de cada plancha y poniéndolo en su sitio (de 6 a "
                         "20 MB por plancha; puede tardar). Queda en una carpeta temporal: para guardarlo con la memoria "
                         "use «Descargar recortado».", Qgis.MessageLevel.Info, 15)
+        self._ventana_apoyo()
+
+    def _ventana_apoyo(self):
+        """Ventana de donación y ORIGENIX al pulsar «Ver» o «Descargar»; se cierra con «Aceptar»."""
+        from . import apoyo
+        d = getattr(self, "_apoyo", None)
+        try:
+            if d is not None and d.isVisible():       # ya abierta (dos clics seguidos): solo traerla al frente
+                d.raise_()
+                return
+        except RuntimeError:                          # cerrada y borrada por Qt
+            pass
+        self._apoyo = apoyo.ventana(self.iface.mainWindow())
 
     def _bloquear(self):
         """«Ver» y «Descargar» quedan apagados mientras corra cualquier vista o descarga: pulsarlos de nuevo
@@ -524,6 +537,7 @@ class PanelInsumos(QgsDockWidget):
         QgsApplication.taskManager().addTask(t)
         self.iface.messageBar().pushMessage(TITULO, f"Descargando {len(vec)} capas y {len(dems)} DEM de {texto}…"
                                             + self._falta_estructural(vec), Qgis.MessageLevel.Info, 8)
+        self._ventana_apoyo()
 
     @staticmethod
     def _fallas_con_simbolo(q):
@@ -608,10 +622,6 @@ class PanelInsumos(QgsDockWidget):
     def _descarga_terminada(self, ok, t):
         try:
             self._cargar_resultado(t, "Insumos: " + os.path.splitext(os.path.basename(t.ruta))[0])
-            if ok:                                 # después del aviso de capas cargadas, para no taparlo enseguida
-                from qgis.PyQt.QtCore import QTimer
-                from . import apoyo
-                QTimer.singleShot(5000, lambda: apoyo.aviso_descarga(self.iface))
         finally:
             if t in self.tareas:
                 self.tareas.remove(t)
