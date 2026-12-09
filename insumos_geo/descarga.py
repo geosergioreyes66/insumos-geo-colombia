@@ -73,6 +73,7 @@ class TareaDescarga(QgsTask):
         self.pdfs = []          # PDF guardados (planchas)
         self.planchas = []      # (número, GeoTIFF del mapa de la plancha puesto en su sitio)
         self._marcos = {}       # número de plancha -> polígono completo (sin recortar) en EPSG:4686
+        self.rumbos_gdb = {}    # plancha -> rumbos de su geodatabase vieja, para los puntos del KMZ (_completar_rumbos)
         self.kmz_dibujo = []    # (plancha, capa, tif, clave del catálogo): dibujo oficial del SGC sacado del KMZ, como imagen
         self.kmz = []           # (tabla, nombre, tipo, n objetos, clave del catálogo): mapa editable de planchas
         self.errores = []
@@ -366,6 +367,8 @@ class TareaDescarga(QgsTask):
                                                                         or kmz_plancha.colores_grises(c["objetos"])):
                         dudosas.add(n)          # ni el KMZ ni su imagen traen los colores (194, 212, 213)
                     kmz_plancha.marcar_unidades(c["objetos"])
+                if c["tipo"] == "punto":
+                    self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
                 hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
                 if c["tipo"] == "punto" and hrefs:
                     # el ícono del SGC de cada punto (ya girado): algunas planchas, como la 97, no traen rumbo
@@ -554,6 +557,9 @@ class TareaDescarga(QgsTask):
         # trae solo el símbolo y le faltan los contactos que el KMZ sí tiene
         if exigir_unidades and not any(c["tipo"] == "poligono" and c["nombre"] == "Unidades geológicas"
                                        and "Nombre UG" in c["campos"] for c in datos):
+            # pero su dms_t_point sí trae RUM y BUZ, que al KMZ de muchas planchas les faltan (386, 111, 147…):
+            # se guardan para completar los puntos del KMZ (Rumbo del KMZ = RUM, comprobado en la 364 y la 75)
+            self._rumbos_gdb_vieja(n, datos)
             return False
         for c in datos:
             srs = QgsCoordinateReferenceSystem.fromWkt(c["srs_wkt"]) if c["srs_wkt"] else QgsCoordinateReferenceSystem()
@@ -591,6 +597,55 @@ class TareaDescarga(QgsTask):
                     color = "#000000" if c["tipo"] == "linea" else None
                 j["objetos"].append((n, g, atr, color))
         return True
+
+    def _rumbos_gdb_vieja(self, n, datos):
+        """Guarda en self.rumbos_gdb[n] {(lon, lat) redondeados a 1e-4°: [(lon, lat, rumbo, buzamiento)]} con los
+        datos estructurales (dms_t_point: COD, RUM, BUZ) de la geodatabase vieja de la plancha."""
+        from qgis.core import QgsCoordinateReferenceSystem
+        for c in datos:
+            if c["tipo"] != "punto" or "RUM" not in c["campos"]:
+                continue
+            srs = QgsCoordinateReferenceSystem.fromWkt(c["srs_wkt"]) if c["srs_wkt"] else QgsCoordinateReferenceSystem()
+            a4686 = QgsCoordinateTransform(srs, SRC, QgsProject.instance()) if srs.isValid() else None
+            celdas = self.rumbos_gdb.setdefault(n, {})
+            for wkb, atr in c["objetos"]:
+                rum = atr.get("RUM")
+                if rum in (None, ""):
+                    continue
+                g = QgsGeometry()
+                g.fromWkb(wkb)
+                if g.isEmpty():
+                    continue
+                if a4686:
+                    g.transform(a4686)
+                p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+                celdas.setdefault((round(p.x(), 4), round(p.y(), 4)), []).append(
+                    (p.x(), p.y(), rum, atr.get("BUZ")))
+
+    def _completar_rumbos(self, n, c):
+        """Pone Rumbo y Buzamiento a los puntos del KMZ que no los traen, desde la geodatabase vieja de la plancha
+        (mismo sitio, a menos de ~5 m). Sin ellos solo se dibuja el ícono pequeño del SGC."""
+        celdas = self.rumbos_gdb.get(n)
+        if not celdas or c["tipo"] != "punto" or \
+                any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
+            return 0
+        puestos = 0
+        for g, atr, _ in c["objetos"]:
+            p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+            cx, cy = round(p.x(), 4), round(p.y(), 4)
+            cerca = [q for dx in (-1e-4, 0, 1e-4) for dy in (-1e-4, 0, 1e-4)
+                     for q in celdas.get((round(cx + dx, 4), round(cy + dy, 4)), [])]
+            if not cerca:
+                continue
+            x, y, rum, buz = min(cerca, key=lambda q: (q[0] - p.x()) ** 2 + (q[1] - p.y()) ** 2)
+            if (x - p.x()) ** 2 + (y - p.y()) ** 2 > (5 / 111000.0) ** 2:
+                continue
+            atr["Rumbo"] = str(rum)
+            atr["Buzamiento"] = "" if buz in (None, "") else str(buz)
+            puestos += 1
+        if puestos:
+            c["campos"] += [k for k in ("Rumbo", "Buzamiento") if k not in c["campos"]]
+        return puestos
 
     def _bajar_pdf(self, url, ruta):
         import shutil

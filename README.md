@@ -6,7 +6,7 @@ las capas y el plugin las trae recortadas, con su simbología y con los atributo
 Reúne en una sola ventana servicios públicos del Servicio Geológico Colombiano (SGC) y del IGAC que normalmente
 hay que buscar uno por uno, además de las planchas geológicas 1:100.000 del SGC en formato editable.
 
-Versión 1.6 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
+Versión 1.6.1 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
 
 ## Qué hace
 
@@ -40,7 +40,7 @@ geojson, kml/kmz, dxf…) o un polígono dibujado en el mapa, a mano alzada o po
 
 ## Instalación
 
-1. Descargue `insumos_geo-1.6.zip` de la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
+1. Descargue `insumos_geo-1.6.1.zip` de la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
 2. En QGIS: *Complementos › Administrar e instalar complementos › Instalar a partir de ZIP*, elija el archivo e
    instale.
 3. El panel se abre con su botón en la barra de herramientas o en *Complementos › Insumos geo Colombia*.
