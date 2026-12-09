@@ -7,7 +7,7 @@ import tempfile
 
 from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCoordinateTransformContext,
                        QgsDistanceArea, QgsFeature, QgsField, QgsGeometry, QgsLayerMetadata, QgsNetworkAccessManager,
-                       QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
+                       QgsPointXY, QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
@@ -368,6 +368,9 @@ class TareaDescarga(QgsTask):
                         dudosas.add(n)          # ni el KMZ ni su imagen traen los colores (194, 212, 213)
                     kmz_plancha.marcar_unidades(c["objetos"])
                 if c["tipo"] == "punto":
+                    if n not in self.rumbos_gdb and "estructural" in kmz_plancha.tabla(c["nombre"]) and \
+                            not any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
+                        self._rumbos_e00(n, c)      # sin geodatabase (la 280): la cobertura vieja dms_t.e00
                     self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
                 hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
                 if c["tipo"] == "punto" and hrefs:
@@ -622,24 +625,91 @@ class TareaDescarga(QgsTask):
                 celdas.setdefault((round(p.x(), 4), round(p.y(), 4)), []).append(
                     (p.x(), p.y(), rum, atr.get("BUZ")))
 
+    # Zonas del datum Bogotá (elipsoide Internacional 1909): las coberturas E00 del SGC traen la proyección sin
+    # el datum, y sin él los puntos quedan corridos cientos de metros. Se reconoce la zona por el meridiano central.
+    _ZONAS_BOGOTA = {-77.0809: 21896, -74.0809: 21897, -71.0809: 21898, -68.0809: 21899}
+
+    def _rumbos_e00(self, n, c):
+        """Para planchas sin geodatabase: baja las coberturas ArcInfo dms_t.e00 que el índice da para la plancha
+        (punto con COD, RUM y BUZ, como el dms_t_point de las geodatabases viejas) y guarda en self.rumbos_gdb[n]
+        la primera cuyos puntos caen sobre los del KMZ (al menos la mitad a menos de 15 m)."""
+        from urllib.parse import quote
+        from osgeo import ogr, osr
+        from qgis.core import QgsCoordinateReferenceSystem
+        from . import kmz_plancha
+        rutas = kmz_plancha.indice(n).get("e00") or []
+        carpeta = os.path.splitext(self.ruta)[0] + "_planchas_e00"
+        for i, r in enumerate(rutas):
+            if self.isCanceled():
+                return
+            rep = QgsNetworkAccessManager.instance().blockingGet(
+                QNetworkRequest(QUrl("https://recordcenter.sgc.gov.co" + quote(r))))
+            if rep.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) != 200:
+                continue
+            os.makedirs(carpeta, exist_ok=True)
+            archivo = os.path.join(carpeta, f"plancha_{n}_dms_t_{i}.e00")
+            with open(archivo, "wb") as fh:
+                fh.write(bytes(rep.content()))
+            ds = ogr.Open(archivo)
+            capa = ds.GetLayerByName("LAB") if ds else None
+            if capa is None or capa.GetLayerDefn().GetFieldIndex("RUM") < 0:
+                continue
+            srs = capa.GetSpatialRef()
+            crs = QgsCoordinateReferenceSystem()
+            if srs is not None:
+                p4 = srs.ExportToProj4()
+                if "+proj=tmerc" in p4 and "+ellps=intl" in p4 and "+towgs84" not in p4:
+                    lon0 = srs.GetProjParm(osr.SRS_PP_CENTRAL_MERIDIAN)
+                    epsg = next((e for m, e in self._ZONAS_BOGOTA.items() if abs(m - lon0) < 0.01), None)
+                    if epsg:
+                        crs = QgsCoordinateReferenceSystem(f"EPSG:{epsg}")
+                if not crs.isValid():
+                    crs = QgsCoordinateReferenceSystem.fromWkt(srs.ExportToWkt())
+            if not crs.isValid():
+                continue
+            a4686 = QgsCoordinateTransform(crs, SRC, QgsProject.instance())
+            celdas = {}
+            for f in capa:
+                rum, g = f["RUM"], f.GetGeometryRef()
+                if rum in (None, "") or g is None:
+                    continue
+                p = a4686.transform(QgsPointXY(g.GetX(), g.GetY()))
+                celdas.setdefault((round(p.x(), 4), round(p.y(), 4)), []).append(
+                    (p.x(), p.y(), rum, f["BUZ"]))
+            ds = None
+            cerca = sum(1 for g, _, _ in c["objetos"] if self._mas_cercano(celdas, g) is not None)
+            if celdas and cerca >= 0.5 * len(c["objetos"]):
+                self.rumbos_gdb[n] = celdas
+                return
+
+    @staticmethod
+    def _mas_cercano(celdas, g, tolerancia=15.0):
+        """(lon, lat, rumbo, buzamiento) de 'celdas' más cercano al punto g, si está a menos de 'tolerancia' m."""
+        p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+        cx, cy = round(p.x(), 4), round(p.y(), 4)
+        cerca = [q for dx in (-2e-4, -1e-4, 0, 1e-4, 2e-4) for dy in (-2e-4, -1e-4, 0, 1e-4, 2e-4)
+                 for q in celdas.get((round(cx + dx, 4), round(cy + dy, 4)), [])]
+        if not cerca:
+            return None
+        q = min(cerca, key=lambda q: (q[0] - p.x()) ** 2 + (q[1] - p.y()) ** 2)
+        if (q[0] - p.x()) ** 2 + (q[1] - p.y()) ** 2 > (tolerancia / 111000.0) ** 2:
+            return None
+        return q
+
     def _completar_rumbos(self, n, c):
         """Pone Rumbo y Buzamiento a los puntos del KMZ que no los traen, desde la geodatabase vieja de la plancha
-        (mismo sitio, a menos de ~5 m). Sin ellos solo se dibuja el ícono pequeño del SGC."""
+        o su cobertura dms_t.e00 (mismo sitio, a menos de 15 m: la E00 de la 280 queda a 4-6 m del KMZ).
+        Sin ellos solo se dibuja el ícono pequeño del SGC."""
         celdas = self.rumbos_gdb.get(n)
         if not celdas or c["tipo"] != "punto" or \
                 any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
             return 0
         puestos = 0
         for g, atr, _ in c["objetos"]:
-            p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
-            cx, cy = round(p.x(), 4), round(p.y(), 4)
-            cerca = [q for dx in (-1e-4, 0, 1e-4) for dy in (-1e-4, 0, 1e-4)
-                     for q in celdas.get((round(cx + dx, 4), round(cy + dy, 4)), [])]
-            if not cerca:
+            q = self._mas_cercano(celdas, g)
+            if q is None:
                 continue
-            x, y, rum, buz = min(cerca, key=lambda q: (q[0] - p.x()) ** 2 + (q[1] - p.y()) ** 2)
-            if (x - p.x()) ** 2 + (y - p.y()) ** 2 > (5 / 111000.0) ** 2:
-                continue
+            _, _, rum, buz = q
             atr["Rumbo"] = str(rum)
             atr["Buzamiento"] = "" if buz in (None, "") else str(buz)
             puestos += 1
