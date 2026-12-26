@@ -16,6 +16,7 @@ import math
 import os
 import re
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -27,6 +28,7 @@ from qgis.core import QgsGeometry, QgsNetworkAccessManager, QgsTask
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
+from . import temporal
 from .dem import cache
 
 BUSCADOR = "https://api.daac.asf.alaska.edu/services/search/param"
@@ -233,9 +235,8 @@ def _sacar(z, nombre, pedidos, carpeta, cancelado):
 
 
 def traer(escena, pedidos, sesion, avanzar=lambda f: None, cancelado=lambda: False):
-    """Deja en la caché los GeoTIFF pedidos ('DEM', 'HH', 'HV') de la escena. Devuelve {pedido: ruta}."""
-    carpeta = os.path.join(cache(), "alos_palsar")
-    os.makedirs(carpeta, exist_ok=True)
+    """Deja en la carpeta temporal los GeoTIFF pedidos ('DEM', 'HH', 'HV') de la escena. Devuelve {pedido: ruta}."""
+    carpeta = temporal.escenas()
     nombre = escena["nombre"]
     listos = {q: os.path.join(carpeta, nombre + _sufijo(q)) for q in pedidos}
     listos = {q: r for q, r in listos.items() if os.path.exists(r)}
@@ -290,13 +291,12 @@ def traer(escena, pedidos, sesion, avanzar=lambda f: None, cancelado=lambda: Fal
 
 
 def usar_zip(ruta_zip, pedidos, cancelado=lambda: False):
-    """Un zip que el usuario ya bajó con el navegador: saca a la caché los archivos pedidos."""
+    """Un zip que el usuario ya bajó con el navegador: saca a la carpeta temporal los archivos pedidos."""
     nombre = os.path.splitext(os.path.basename(ruta_zip))[0]
     m = re.match(r"(AP_\d+_[A-Z]+_F\d+_RT1)", nombre)
     if not m:
         raise ErrorAlos(f"«{os.path.basename(ruta_zip)}» no parece una escena ALOS PALSAR RTC (AP_…_RT1.zip)")
-    carpeta = os.path.join(cache(), "alos_palsar")
-    os.makedirs(carpeta, exist_ok=True)
+    carpeta = temporal.escenas()
     with zipfile.ZipFile(ruta_zip) as z:
         return m.group(1), _sacar(z, m.group(1), pedidos, carpeta, cancelado)
 
@@ -327,6 +327,20 @@ def _vacio(ruta, radar):
     return v
 
 
+def _quitar_anterior(ruta, espera=8.0):
+    """Borra el archivo que se va a reemplazar. Recién quitada la capa del mapa, QGIS puede tardar un momento en
+    soltarlo y Windows no deja borrarlo mientras tanto: se espera un poco antes de darlo por ocupado."""
+    fin = time.monotonic() + espera
+    while os.path.exists(ruta):
+        try:
+            os.remove(ruta)
+        except PermissionError:
+            if time.monotonic() > fin:
+                raise ErrorAlos(f"«{os.path.basename(ruta)}» está abierto en otro programa o en otra ventana de QGIS; "
+                                "ciérrelo o escoja otro nombre") from None
+            time.sleep(0.25)
+
+
 def recortar(rutas, area4686, salida, crs_salida, radar, progreso=None):
     """Une las escenas y las recorta al área, a 12,5 m, en el sistema de salida."""
     op = dict(format="GTiff", cutlineDSName=_corte(area4686), cropToCutline=True, dstSRS=crs_salida.toWkt(),
@@ -339,8 +353,7 @@ def recortar(rutas, area4686, salida, crs_salida, radar, progreso=None):
         v = _vacio(r, radar)
         gdal.Translate(vrt, r, format="VRT", **({} if v is None else {"noData": v})).FlushCache()
         fuentes.append(vrt)
-    if os.path.exists(salida):
-        os.remove(salida)
+    _quitar_anterior(salida)
     try:
         ds = gdal.Warp(salida, fuentes, **op)
         if ds is None:

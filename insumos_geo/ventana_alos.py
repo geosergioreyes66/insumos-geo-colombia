@@ -2,20 +2,22 @@
 
 La cuenta la escribe cada usuario. Si marca «Recordar», queda en el almacén cifrado de contraseñas de QGIS (el mismo
 de las conexiones WMS y PostGIS); si no, solo dura mientras la ventana exista. Nunca se escribe en archivos del plugin."""
+import glob
+import html
 import os
 
 from qgis.core import (Qgis, QgsApplication, QgsAuthMethodConfig, QgsContrastEnhancement, QgsCoordinateReferenceSystem,
                        QgsCoordinateTransform, QgsGeometry, QgsLayerMetadata, QgsNetworkAccessManager, QgsProject,
                        QgsRasterLayer, QgsRasterMinMaxOrigin, QgsSettings)
-from qgis.gui import QgsPasswordLineEdit, QgsRubberBand
+from qgis.gui import QgsFileWidget, QgsPasswordLineEdit, QgsRubberBand
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QPixmap
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                  QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
-                                 QTableWidget, QTableWidgetItem, QVBoxLayout)
+                                 QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-from . import alos
+from . import alos, temporal
 from .servicios import SRC
 
 TITULO = "ALOS PALSAR 12,5 m"
@@ -183,6 +185,26 @@ class VentanaAlos(QDialog):
         nota.setWordWrap(True)
         nota.setStyleSheet("color:#8a5a00;")
         v.addWidget(nota)
+        self.r_temporal = QRadioButton("Capa temporal: se borra al cerrar QGIS")
+        self.r_temporal.setToolTip("Queda en el mapa mientras QGIS esté abierto. Si guarda el proyecto, estas capas no "
+                                   "abrirán la próxima vez: para conservarlas use «Guardar en».")
+        self.r_temporal.setChecked(True)
+        v.addWidget(self.r_temporal)
+        fila = QHBoxLayout()
+        self.r_guardar = QRadioButton("Guardar en:")
+        self.r_guardar.setToolTip("Escoja la carpeta y el nombre. A ese nombre se le agrega qué es: "
+                                  "nombre_alos_dem.tif, nombre_alos_fecha_HH.tif…")
+        fila.addWidget(self.r_guardar)
+        self.destino = QgsFileWidget()
+        self.destino.setStorageMode(QgsFileWidget.StorageMode.SaveFile)
+        self.destino.setFilter("GeoTIFF (*.tif)")
+        self.destino.setDialogTitle("Dónde guardar ALOS PALSAR")
+        self.destino.setConfirmOverwrite(False)               # el nombre final es otro: aquí se pregunta al descargar
+        self.destino.setFilePath(os.path.splitext(panel.destino.filePath())[0] + ".tif" if panel.destino.filePath() else "")
+        self.destino.setEnabled(False)
+        self.r_guardar.toggled.connect(self.destino.setEnabled)
+        fila.addWidget(self.destino, 1)
+        v.addLayout(fila)
         self.resumen = QLabel()
         self.resumen.setWordWrap(True)
         v.addWidget(self.resumen)
@@ -194,6 +216,10 @@ class VentanaAlos(QDialog):
         self.b_cuenta.clicked.connect(self._pedir_cuenta)
         fila.addWidget(self.b_cuenta)
         fila.addStretch(1)
+        self.b_carpeta = QPushButton("Abrir la carpeta")
+        self.b_carpeta.setVisible(False)
+        self.b_carpeta.clicked.connect(self._abrir_carpeta)
+        fila.addWidget(self.b_carpeta)
         self.b_bajar = QPushButton("⬇ Descargar recortado al área")
         self.b_bajar.clicked.connect(self._bajar)
         fila.addWidget(self.b_bajar)
@@ -329,16 +355,23 @@ class VentanaAlos(QDialog):
 
     # ------------------------------------------------------------- bajar
     def _salida(self):
-        ruta = self.panel.destino.filePath().strip()
-        if not ruta:
-            raise RuntimeError("elija en el panel dónde guardar («Guardar en»)")
-        base = os.path.splitext(os.path.abspath(ruta))[0] if ruta.lower().endswith(".gpkg") else os.path.abspath(ruta)
-        if not os.path.isdir(os.path.dirname(base)):
-            raise RuntimeError(f"no existe la carpeta {os.path.dirname(base)}")
+        """(ruta sin extensión, sistema de coordenadas, si es temporal)."""
+        temp = self.r_temporal.isChecked()
+        if temp:
+            base = os.path.join(temporal.nueva_descarga(), "ALOS PALSAR (temporal)")
+        else:
+            ruta = self.destino.filePath().strip()
+            if not ruta:
+                raise RuntimeError("Escoja la carpeta y el nombre en «Guardar en», o marque «Capa temporal».")
+            base = os.path.abspath(ruta)
+            if base.lower().endswith((".tif", ".tiff", ".gpkg")):
+                base = os.path.splitext(base)[0]
+            if not os.path.isdir(os.path.dirname(base)):
+                raise RuntimeError(f"No existe la carpeta {os.path.dirname(base)}")
         crs = QgsProject.instance().crs()
         if not crs.isValid() or crs.isGeographic():
             crs = QgsCoordinateReferenceSystem("EPSG:9377")
-        return base, crs
+        return base, crs, temp
 
     def _bajar(self):
         if self.cuenta is None:
@@ -355,7 +388,7 @@ class VentanaAlos(QDialog):
 
     def _lanzar(self, escenas, cuenta, zips):
         try:
-            base, crs = self._salida()
+            base, crs, temp = self._salida()
         except RuntimeError as e:
             QMessageBox.warning(self, TITULO, str(e))
             return
@@ -363,14 +396,16 @@ class VentanaAlos(QDialog):
         inicio = os.path.normcase(base) + "_alos_"
         abiertas = [i for i, c in QgsProject.instance().mapLayers().items()
                     if os.path.normcase(os.path.abspath(c.source().split("|")[0])).startswith(inicio)]
-        if abiertas:
-            r = QMessageBox.question(self, TITULO, "Ya hay capas ALOS PALSAR de este mismo archivo en el proyecto. ¿Las "
-                                                   "reemplazo?",
+        ya = sorted(os.path.basename(x) for x in glob.glob(glob.escape(base) + "_alos_*.tif"))
+        if abiertas or ya:
+            r = QMessageBox.question(self, TITULO, "Ya hay archivos ALOS PALSAR con ese nombre:\n\n• " + "\n• ".join(ya)
+                                     + "\n\n¿Los reemplazo? Con «No» puede escoger otro nombre.",
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if r != QMessageBox.StandardButton.Yes:
                 return
             QgsProject.instance().removeMapLayers(abiertas)
-        self.usadas = escenas
+        self.usadas, self.temporal = escenas, temp
+        self.b_carpeta.setVisible(False)
         self.t_bajar = alos.TareaAlos(escenas, self.pedidos(), self.area, base, crs, cuenta, self.c_mar.isChecked(),
                                       self._terminado, zips)
         self.t_bajar.progressChanged.connect(lambda p: self.progreso.setValue(int(p)))
@@ -394,13 +429,23 @@ class VentanaAlos(QDialog):
         if cancelada:
             self.estado.setText("Descarga cancelada.")
         elif n:
-            self.estado.setText(f"<b>Listo:</b> {n} capa{'s' if n > 1 else ''} en el mapa, en el grupo «{self._grupo(t)}».")
+            texto = f"<b>Listo:</b> {n} capa{'s' if n > 1 else ''} en el mapa, en el grupo «{self._grupo(t)}».<br>"
+            if self.temporal:
+                texto += "Son temporales: se borran al cerrar QGIS."
+            else:
+                self.carpeta = os.path.dirname(t.base)
+                texto += "Guardado en: " + ", ".join(html.escape(os.path.normpath(s[2])) for s in t.salidas)
+                self.b_carpeta.setVisible(True)
+            self.estado.setText(texto)
         else:
             self.estado.setText("<span style='color:#a33'>No quedó ninguna capa.</span>")
         if t.errores:
             from . import apoyo
             apoyo.anotar(t.errores)
             QMessageBox.warning(self, TITULO, "No se pudo completar todo:\n\n• " + "\n• ".join(t.errores))
+
+    def _abrir_carpeta(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.carpeta))
 
     @staticmethod
     def _grupo(t):
@@ -411,7 +456,9 @@ class VentanaAlos(QDialog):
         grupo = self.panel._grupo(self._grupo(t))
         n = 0
         for clave, titulo, ruta, nota in t.salidas:
-            r = QgsRasterLayer(ruta, titulo)
+            if self.temporal:
+                titulo += " (temporal)"
+            r = QgsRasterLayer(ruta.replace("\\", "/"), titulo)
             if not r.isValid():
                 t.errores.append(f"{titulo}: el archivo quedó en {ruta}, pero QGIS no lo abrió")
                 continue

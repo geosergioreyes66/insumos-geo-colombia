@@ -53,6 +53,15 @@ class VigilaPaneles(QObject):
         self.ventana.removeEventFilter(self)
 
 
+def limpiar_temporales():
+    """Al abrir QGIS: borra las escenas ALOS que dejó una sesión anterior que no cerró bien."""
+    try:
+        from .temporal import limpiar_viejas
+        limpiar_viejas()
+    except Exception:                   # una limpieza que falla no puede estorbar al abrir QGIS
+        pass
+
+
 class InsumosGeo:
     def __init__(self, iface):
         self.iface = iface
@@ -69,6 +78,7 @@ class InsumosGeo:
         self.iface.addPluginToMenu("Insumos geo Colombia", self.accion)
         self.vigia = VigilaPaneles(self.iface.mainWindow())
         self.vigia.revisar_pronto()
+        QTimer.singleShot(5000, limpiar_temporales)
 
     def mostrar(self, visible):
         if visible and self.panel is None:

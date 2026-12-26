@@ -58,6 +58,9 @@ Buscar escenas no pide cuenta; bajarlas sí. Cada persona usa la suya, que es gr
 `urs.earthdata.nasa.gov` y, si marca «Recordarla», quedan en el almacén cifrado de contraseñas de QGIS. También puede
 bajar el zip en el navegador y recortarlo con «Usar un zip ya bajado…», sin escribir la clave en QGIS.
 
+Lo que baje puede quedar como **capa temporal**, que se borra al cerrar QGIS, o en la carpeta y con el nombre que escoja en
+«Guardar en». Las escenas completas (más de 100 MB por imagen) no se quedan en el computador: se borran al cerrar QGIS.
+
 ## Límites que conviene conocer
 
 - Los servicios del SGC y del IGAC a veces tardan o no responden. Si una capa falla, el plugin sigue con las demás y
