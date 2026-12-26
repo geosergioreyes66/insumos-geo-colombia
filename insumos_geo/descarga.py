@@ -6,18 +6,19 @@ import os
 import tempfile
 
 from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCoordinateTransformContext,
-                       QgsDistanceArea, QgsFeature, QgsField, QgsGeometry, QgsLayerMetadata, QgsNetworkAccessManager,
+                       QgsDistanceArea, QgsFeature, QgsField, QgsGeometry, QgsLayerMetadata,
                        QgsPointXY, QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
-from qgis.PyQt.QtCore import QUrl
-from qgis.PyQt.QtNetwork import QNetworkRequest
 
 from . import dem as modulo_dem
+from .red import pedir
 from .servicios import SRC, ErrorServicio, definicion, partes_en, poligono_esri, post_json
 
-try:
+# QgsField acepta QMetaType.Type solo desde QGIS 3.38; en 3.34 y 3.36 exige QVariant.Type, aunque PyQt5 también
+# tenga QMetaType («QgsField(): argument 2 has unexpected type 'Type'», reporte del 9 dic 2026).
+if Qgis.QGIS_VERSION_INT >= 33800:
     from qgis.PyQt.QtCore import QMetaType
     _DOUBLE, _TEXTO = QMetaType.Type.Double, QMetaType.Type.QString
-except (ImportError, AttributeError):
+else:
     from qgis.PyQt.QtCore import QVariant
     _DOUBLE, _TEXTO = QVariant.Double, QVariant.String
 
@@ -329,7 +330,7 @@ class TareaDescarga(QgsTask):
             if not (os.path.exists(ruta) and os.path.getsize(ruta) > 1000):
                 # enlace real según el inventario del SGC; si no está, el nombre de siempre
                 url = kmz_plancha.indice(n).get("kmz") or kmz_plancha.url_kmz(p.get("ECG_URL_PL"), n)
-                datos = kmz_plancha.bajar(url) if url else None
+                datos = kmz_plancha.bajar(url, self.isCanceled) if url else None
                 if datos is None:
                     # sin KMZ: la geodatabase aunque no traiga unidades, si el SGC la entrega; si no, el PDF
                     if kmz_plancha.indice(n).get("gdb") and self._gdb(n, juntas):
@@ -544,10 +545,8 @@ class TareaDescarga(QgsTask):
         carpeta = os.path.join(os.path.splitext(self.ruta)[0] + "_planchas_gdb", ruta.rsplit("/", 1)[1])
 
         def bajar_archivo(r):
-            rep = QgsNetworkAccessManager.instance().blockingGet(
-                QNetworkRequest(QUrl("https://recordcenter.sgc.gov.co" + quote(r))))
-            estado = rep.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-            return bytes(rep.content()) if estado == 200 else None
+            estado, datos = pedir("https://recordcenter.sgc.gov.co" + quote(r), self.isCanceled)
+            return datos if estado == 200 else None
 
         try:
             capas = gdb_plancha.bajar(ruta, carpeta, bajar_archivo, self.isCanceled)
@@ -644,14 +643,13 @@ class TareaDescarga(QgsTask):
         for i, r in enumerate(rutas):
             if self.isCanceled():
                 return
-            rep = QgsNetworkAccessManager.instance().blockingGet(
-                QNetworkRequest(QUrl("https://recordcenter.sgc.gov.co" + quote(r))))
-            if rep.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) != 200:
+            estado, datos = pedir("https://recordcenter.sgc.gov.co" + quote(r), self.isCanceled)
+            if estado != 200:
                 continue
             os.makedirs(carpeta, exist_ok=True)
             archivo = os.path.join(carpeta, f"plancha_{n}_dms_t_{i}.e00")
             with open(archivo, "wb") as fh:
-                fh.write(bytes(rep.content()))
+                fh.write(datos)
             ds = ogr.Open(archivo)
             capa = ds.GetLayerByName("LAB") if ds else None
             if capa is None or capa.GetLayerDefn().GetFieldIndex("RUM") < 0:
@@ -756,9 +754,7 @@ class TareaDescarga(QgsTask):
         if copia and os.path.exists(copia) and os.path.getsize(copia) > 1000:
             shutil.copyfile(copia, ruta)          # ya se bajó en una vista anterior
             return True
-        rep = QgsNetworkAccessManager.instance().blockingGet(
-            QNetworkRequest(QUrl(url.strip().replace("http://", "https://", 1))))
-        datos = bytes(rep.content())
+        _, datos = pedir(url.strip().replace("http://", "https://", 1), self.isCanceled)
         if not datos.startswith(b"%PDF"):
             return False
         with open(ruta, "wb") as fh:
@@ -812,7 +808,8 @@ class TareaDescarga(QgsTask):
             return
         pdf = os.path.join(carpeta, f"plancha_{n}_mapa.pdf")
         if not self._bajar_pdf(url, pdf):
-            self.errores.append(f"Plancha {n}: el PDF del mapa no se pudo bajar")
+            self.errores.append(f"Plancha {n}: el PDF del mapa no se pudo bajar (el servidor del SGC no lo entregó tras varios "
+                                "intentos; pruebe más tarde)")
             return
         self.pdfs.append(pdf)
         try:

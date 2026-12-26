@@ -134,13 +134,11 @@ def _bajar(ruta_sgc, destino):
     from urllib.parse import quote
     url = SGC + quote(ruta_sgc)
     try:
-        from qgis.core import QgsApplication, QgsNetworkAccessManager
-        from qgis.PyQt.QtCore import QUrl
-        from qgis.PyQt.QtNetwork import QNetworkRequest
+        from qgis.core import QgsApplication
+        from .red import pedir
         if QgsApplication.instance() is None:          # fuera de QGIS (pruebas en lote)
             raise ImportError
-        rep = QgsNetworkAccessManager.instance().blockingGet(QNetworkRequest(QUrl(url)))
-        datos = bytes(rep.content())
+        _, datos = pedir(url)
     except ImportError:
         import urllib.request
         datos = urllib.request.urlopen(url, timeout=60).read()

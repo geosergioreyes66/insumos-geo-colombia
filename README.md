@@ -6,7 +6,7 @@ las capas y el plugin las trae recortadas, con su simbología y con los atributo
 Reúne en una sola ventana servicios públicos del Servicio Geológico Colombiano (SGC) y del IGAC que normalmente
 hay que buscar uno por uno, además de las planchas geológicas 1:100.000 del SGC en formato editable.
 
-Versión 1.6.1 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
+Versión 1.7.0 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
 
 ## Qué hace
 
@@ -29,6 +29,7 @@ geojson, kml/kmz, dxf…) o un polígono dibujado en el mapa, a mano alzada o po
 - Geomorfología: unidades geomorfológicas 1:100.000 (SIMMA).
 - Inundación: áreas afectadas por La Niña 2010-2011 (IGAC).
 - Modelos de elevación: SRTM 30 y 90 m, NASADEM, ASTER GDEM v3 y NED 10 m, recortados al área.
+- ALOS PALSAR de 12,5 m (ASF/NASA, 2006-2011): radar HH y HV, y su DEM. Va en una ventana aparte, para escoger la fecha.
 
 **3. Tres botones**
 
@@ -40,7 +41,7 @@ geojson, kml/kmz, dxf…) o un polígono dibujado en el mapa, a mano alzada o po
 
 ## Instalación
 
-1. Descargue el zip de la última versión (`insumos_geo-1.6.12.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
+1. Descargue el zip de la última versión (`insumos_geo-1.7.0.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
 2. En QGIS: *Complementos › Administrar e instalar complementos › Instalar a partir de ZIP*, elija el archivo e
    instale.
 3. El panel se abre con su botón en la barra de herramientas o en *Complementos › Insumos geo Colombia*.
@@ -49,6 +50,13 @@ También puede copiar la carpeta `insumos_geo` de este repositorio en la carpeta
 (*Configuración › Perfiles de usuario › Abrir la carpeta del perfil activo*, luego `python/plugins`).
 
 Necesita conexión a internet: todo se consulta en línea, en los servicios de cada entidad.
+
+### ALOS PALSAR: cuenta de NASA Earthdata
+
+Buscar escenas no pide cuenta; bajarlas sí. Cada persona usa la suya, que es gratuita
+([crear cuenta](https://urs.earthdata.nasa.gov/users/new)). El usuario y la clave solo se envían a
+`urs.earthdata.nasa.gov` y, si marca «Recordarla», quedan en el almacén cifrado de contraseñas de QGIS. También puede
+bajar el zip en el navegador y recortarlo con «Usar un zip ya bajado…», sin escribir la clave en QGIS.
 
 ## Límites que conviene conocer
 
@@ -59,6 +67,11 @@ Necesita conexión a internet: todo se consulta en línea, en los servicios de c
   está el ajuste con puntos de control.
 - Varias planchas de la Orinoquía y la Amazonía no tienen cartografía geológica 1:100.000 publicada; ahí conviene
   usar el Atlas 1:500.000 o el mapa 2023.
+- El DEM de ALOS PALSAR es, en Colombia, el SRTM de 30 m remuestreado a 12,5 m por la ASF: el píxel es más fino, pero no
+  trae más detalle del terreno. La ASF lo entrega en alturas elipsoidales; el plugin lo pasa a alturas sobre el geoide
+  EGM96, como el SRTM, salvo que se quite esa casilla.
+- El plugin se prueba en QGIS 4. En versiones anteriores a la 3.38 (3.34 y 3.36) hay un error reportado al usar «Ver» o
+  «Descargar» que sigue sin resolver. Si le pasa, envíe el texto completo del error y su versión de QGIS.
 - Los datos son de cada entidad, no de este plugin. Respete sus condiciones de uso y cítelas en sus trabajos.
 
 ## Fuentes
@@ -66,6 +79,7 @@ Necesita conexión a internet: todo se consulta en línea, en los servicios de c
 - Servicio Geológico Colombiano: servicios ArcGIS REST (`srvags.sgc.gov.co`) y repositorio de planchas
   (`recordcenter.sgc.gov.co`).
 - Instituto Geográfico Agustín Codazzi: `mapas.igac.gov.co`.
+- ALOS PALSAR RTC: © JAXA/METI, procesado y distribuido por la ASF DAAC (`search.asf.alaska.edu`).
 
 ## Comentarios y errores
 

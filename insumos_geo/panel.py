@@ -75,6 +75,7 @@ class PanelInsumos(QgsDockWidget):
         self.tareas = []
         self.geom_dibujo, self.crs_dibujo, self.capa_archivo = None, None, None
         self.herr_dibujo = self.herr_consulta = self.herr_anterior = None
+        self.v_alos = None                       # ventana de ALOS PALSAR, se crea al pulsar su botón
         self.setObjectName("InsumosGeoColombia")
         cuerpo = QWidget()
         caja = QVBoxLayout(cuerpo)
@@ -161,6 +162,11 @@ class PanelInsumos(QgsDockWidget):
             self.items["dem:" + d["clave"]] = (it, d)
         raiz.setExpanded(True)
         v.addWidget(self.arbol)
+        self.b_alos = QPushButton("ALOS PALSAR 12,5 m: radar y DEM…")
+        self.b_alos.setToolTip("Busca las escenas del satélite ALOS (2006-2011) que tocan el área, para escoger la fecha y "
+                               "bajarlas recortadas. Bajar pide una cuenta gratuita de NASA Earthdata.")
+        self.b_alos.clicked.connect(self._alos)
+        v.addWidget(self.b_alos)
         caja.addWidget(g2)
 
         # ---------------- 3. Acciones
@@ -472,6 +478,26 @@ class PanelInsumos(QgsDockWidget):
         accion = getattr(self.iface, "actionMapTips", lambda: None)()
         if accion is not None and not accion.isChecked():
             accion.trigger()
+
+    # ============================================================== ALOS PALSAR
+    def _alos(self):
+        """Ventana aparte: hay que escoger fecha entre varias escenas y la descarga pide cuenta de la NASA."""
+        try:
+            g, texto = self.area()
+        except RuntimeError as e:
+            QMessageBox.warning(self, TITULO, str(e))
+            return
+        if g.boundingBox().width() * g.boundingBox().height() > 2.0:      # grados²: unos 24.000 km² en Colombia
+            QMessageBox.information(self, TITULO, "El área es muy grande para ALOS PALSAR: serían decenas de escenas de unos "
+                                                  "300 MB cada una.\n\nAcérquese en el mapa, o elija una capa o dibuje un área "
+                                                  "más pequeña (hasta unos 150 × 150 km).")
+            return
+        if self.v_alos is None:
+            from .ventana_alos import VentanaAlos
+            self.v_alos = VentanaAlos(self)
+        self.v_alos.show()
+        self.v_alos.raise_()
+        self.v_alos.buscar(g, texto)
 
     # ============================================================== descargar
     def _descargar(self):
@@ -1005,6 +1031,9 @@ class PanelInsumos(QgsDockWidget):
             self.franja_version.cancelar()
         except Exception:
             pass
+        if self.v_alos is not None:
+            self.v_alos.soltar()
+            self.v_alos = None
         for h in (self.herr_dibujo, self.herr_consulta):
             if h is not None and self.canvas.mapTool() is h:
                 self.canvas.unsetMapTool(h)

@@ -10,9 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from qgis.core import QgsGeometry, QgsNetworkAccessManager, QgsPointXY, QgsRectangle
-from qgis.PyQt.QtCore import QUrl
-from qgis.PyQt.QtNetwork import QNetworkRequest
+from qgis.core import QgsGeometry, QgsPointXY, QgsRectangle
 
 _K = "{http://www.opengis.net/kml/2.2}"
 
@@ -80,10 +78,10 @@ def url_kmz(url_pdf_mapa, numero):
     return f"{u[:i]}/mapa/OtrosFormatos/GeolPl{numero}_ON_SIIG/KMZ.zip"
 
 
-def bajar(url):
+def bajar(url, cancelado=lambda: False):
     """Bytes del KMZ (el SGC lo entrega dentro de un .zip) o None si esa plancha no lo tiene publicado."""
-    rep = QgsNetworkAccessManager.instance().blockingGet(QNetworkRequest(QUrl(url)))
-    datos = bytes(rep.content())
+    from .red import pedir
+    _, datos = pedir(url, cancelado)
     if not datos.startswith(b"PK"):
         return None
     with zipfile.ZipFile(io.BytesIO(datos)) as z:

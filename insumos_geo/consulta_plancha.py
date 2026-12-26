@@ -10,10 +10,8 @@ import os
 import tempfile
 from urllib.parse import quote
 
-from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsGeometry, QgsNetworkAccessManager,
+from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsGeometry,
                        QgsPointXY, QgsProject, QgsRectangle)
-from qgis.PyQt.QtCore import QUrl
-from qgis.PyQt.QtNetwork import QNetworkRequest
 
 CARPETA = os.path.join(tempfile.gettempdir(), "insumos_geo_consulta")
 RADIO = 0.00135                       # unos 150 m en grados
@@ -30,10 +28,9 @@ def _numero(v):
 
 
 def _bajar_archivo(ruta):
-    rep = QgsNetworkAccessManager.instance().blockingGet(
-        QNetworkRequest(QUrl("https://recordcenter.sgc.gov.co" + quote(ruta))))
-    estado = rep.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-    return bytes(rep.content()) if estado == 200 else None
+    from .red import pedir
+    estado, datos = pedir("https://recordcenter.sgc.gov.co" + quote(ruta))
+    return datos if estado == 200 else None
 
 
 def _de_gdb(n, exigir_unidades):
