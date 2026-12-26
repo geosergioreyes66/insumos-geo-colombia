@@ -2,8 +2,11 @@
 
 El 25 de diciembre de 2026 recordcenter respondía «404, no existe» a uno de cada dos pedidos del MISMO archivo: tiene
 dos servidores y uno no encuentra los archivos. Repetir el pedido no basta: las descargas corren en segundo plano, ahí
-Qt reutiliza la conexión y todos los intentos caen en el mismo servidor (medido: 12 fallos de 12). Por eso cada intento
-cierra su conexión, para que el siguiente pueda tocarle al otro."""
+Qt reutiliza la conexión y todos los intentos caen en el mismo servidor (medido: 12 fallos de 12). Por eso, cuando un
+pedido falla, se sueltan las conexiones y el siguiente intento puede tocarle al otro. Si sale bien NO se suelta: la
+conexión sigue con el servidor bueno y los archivos siguientes entran a la primera. Con una conexión nueva en cada
+archivo (25-26 dic), las planchas en geodatabase, que son decenas de archivos, perdían 2 o 3 segundos en cada uno."""
+import random
 import time
 from urllib.parse import urlsplit
 
@@ -11,7 +14,7 @@ from qgis.core import QgsNetworkAccessManager
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
-INTENTOS = 10                                         # con el fallo de uno de cada dos, casi siempre entra al 2.º o 3.º
+INTENTOS = 12                                         # con el fallo de uno de cada dos, casi siempre entra al 2.º o 3.º
 INSISTIR = {None, 0, 404, 500, 502, 503, 504}          # 410 («Request Denied», los .mdb) es una negativa: no se insiste
 
 
@@ -27,13 +30,11 @@ def pedir(url, cancelado=lambda: False):
     estado, datos, no_existe = None, b"", set()
     for i in range(INTENTOS if sgc else 1):
         if i:
-            time.sleep(0.3)
+            QgsNetworkAccessManager.instance().clearConnectionCache()      # deja al servidor que falló
+            time.sleep(random.uniform(0.1, 0.9))      # variable: al mismo ritmo que otro, siempre tocaría el malo
             if cancelado():
                 break
-        pedido = QNetworkRequest(QUrl(url))
-        if sgc:
-            pedido.setRawHeader(b"Connection", b"close")
-        rep = QgsNetworkAccessManager.instance().blockingGet(pedido)
+        rep = QgsNetworkAccessManager.instance().blockingGet(QNetworkRequest(QUrl(url)))
         estado = rep.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
         datos = bytes(rep.content())
         if estado not in INSISTIR:

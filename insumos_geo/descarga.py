@@ -375,6 +375,8 @@ class TareaDescarga(QgsTask):
                     self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
                     if "estructural" in kmz_plancha.tabla(c["nombre"]):
                         self._rumbo_desde_icono(c)  # lo que siga sin rumbo: del ángulo del ícono (sin buzamiento)
+                    if kmz_plancha.parte(c["nombre"]) == "estructural":
+                        self._giro_del_mapa(c)      # hacia dónde lo dibujó el SGC, para girar el símbolo igual
                 hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
                 if c["tipo"] == "punto" and hrefs:
                     # el ícono del SGC de cada punto (ya girado): algunas planchas, como la 97, no traen rumbo
@@ -566,6 +568,7 @@ class TareaDescarga(QgsTask):
             self._rumbos_gdb_vieja(n, datos)
             return False
         for c in datos:
+            gdb_plancha.poner_giro(n, c)        # «Azimut» es el rumbo en unas planchas y el buzamiento en otras
             srs = QgsCoordinateReferenceSystem.fromWkt(c["srs_wkt"]) if c["srs_wkt"] else QgsCoordinateReferenceSystem()
             a4686 = QgsCoordinateTransform(srs, SRC, QgsProject.instance()) if srs.isValid() else None
             # en el modelo viejo SIMBOLO es un número y el símbolo va en COD o NMG
@@ -705,6 +708,47 @@ class TareaDescarga(QgsTask):
             atr.setdefault("Buzamiento", "")
         c["campos"] += [k for k in ("Rumbo", "Buzamiento") if k not in c["campos"]]
         return len(angulos)
+
+    @staticmethod
+    def _giro_del_mapa(c):
+        """giro_sgc: dirección del buzamiento con que el SGC dibujó cada dato, según el ángulo de su ícono en el
+        KMZ. Hace falta porque la columna «Rumbo» no significa lo mismo en todas las planchas: casi siempre es la
+        dirección del buzamiento, pero en las 2 a 6, 10, 10BIS, 72, 98 y 99 el ícono sale 90° más allá, y en la 210
+        la mitad sale al contrario (revisados los 333 KMZ el 26-dic-2026). La posición de base del ícono
+        depende del código: diente al norte en los viejos (6 dígitos), al sur en 400000 y al este en los nuevos
+        (06.02…). Los códigos con base que cambia de una plancha a otra se dejan con su Rumbo o Azimut."""
+        import re
+
+        from . import codigos
+        campo = codigos.campo_codigo(c["campos"])
+        if campo is None:
+            return 0
+        giros, angulos = {}, set()
+        for i, (_, atr, _) in enumerate(c["objetos"]):
+            m = re.search(r"_Symbol_[0-9A-Fa-f]+_(\d+)\.png$", atr.get("__icono") or "")
+            cod = re.sub(r"\.0$", "", str(atr.get(campo) or "").strip())
+            if not m:
+                continue
+            ang = int(m.group(1))
+            if re.fullmatch(r"\d{6}", cod):
+                if cod in ("400300", "410100", "420100", "430100"):
+                    continue
+                base = 180 if cod == "400000" else 0
+            elif re.match(r"0[1-7]\.\d", cod) and cod != "06.19":
+                base = 90
+            elif cod.startswith("08."):
+                base = 0
+            else:
+                continue
+            angulos.add(ang % 360)
+            giros[i] = (base - ang) % 360
+        if len(angulos) < 3:          # íconos sin girar (la 61): no dicen nada
+            return 0
+        for i, g in giros.items():
+            c["objetos"][i][1]["giro_sgc"] = str(g)
+        if "giro_sgc" not in c["campos"]:
+            c["campos"].append("giro_sgc")
+        return len(giros)
 
     @staticmethod
     def _mas_cercano(celdas, g, tolerancia=15.0):

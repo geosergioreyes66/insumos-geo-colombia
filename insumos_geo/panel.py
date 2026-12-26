@@ -29,6 +29,7 @@ FILTRO_VECTOR = ("Archivos vectoriales (*.shp *.gpkg *.geojson *.json *.kml *.km
                  "*.fgb *.sqlite);;Todos los archivos (*.*)")
 PROP_DEM = "insumos_geo/dem"
 PROP_CLAVE = "insumos_geo/clave"
+EN_EL_MAPA = "En el mapa del SGC"      # campo de los puntos de la geodatabase: «No» = el SGC no lo dibujó
 VISTA = "Insumos geo: vista del área"
 
 
@@ -446,8 +447,11 @@ class PanelInsumos(QgsDockWidget):
         self._ventana_apoyo()
 
     def _ventana_apoyo(self):
-        """Ventana de donación y ORIGENIX al pulsar «Ver» o «Descargar»; se cierra con «Aceptar»."""
+        """Ventana de donación y ORIGENIX al pulsar «Ver» o «Descargar»; se cierra con «Aceptar». Sale una vez al día:
+        en cada pulsación cansaba (Sergio, 26 dic 2026). Lo mismo está siempre al final del panel."""
         from . import apoyo
+        if not apoyo.toca_hoy():
+            return
         d = getattr(self, "_apoyo", None)
         try:
             if d is not None and d.isVisible():       # ya abierta (dos clics seguidos): solo traerla al frente
@@ -828,12 +832,11 @@ class PanelInsumos(QgsDockWidget):
                 s = QgsLineSymbol.createSimple({"line_color": "0,0,0,255", "line_width": ancho})
                 s.symbolLayer(0).setDataDefinedProperty(QgsSymbolLayer.Property.StrokeColor,
                                                         QgsProperty.fromField("color_sgc"))
-            elif "Rumbo" in campos or "Azimut" in campos:   # datos estructurales: raya en la dirección del rumbo
+            elif simbolos.es_estructural(campos):   # datos estructurales: raya en la dirección del rumbo
                 s = QgsMarkerSymbol.createSimple({"name": "line", "size": "4", "line_width": "0.4",
                                                   "color": "0,0,0,255", "outline_color": "0,0,0,255"})
                 # el «Rumbo» del KMZ y el «Azimut» de la geodatabase son la dirección del buzamiento: rumbo a 90°
-                s.setDataDefinedAngle(QgsProperty.fromExpression('"Rumbo" - 90' if "Rumbo" in campos else
-                                                                 '"Azimut" - 90'))
+                s.setDataDefinedAngle(QgsProperty.fromExpression(simbolos.direccion(campos) + " - 90"))
             else:
                 s = QgsMarkerSymbol.createSimple({"name": "circle", "size": "1.8", "color": "255,255,255,255",
                                                   "outline_color": "0,0,0,255"})
@@ -846,16 +849,11 @@ class PanelInsumos(QgsDockWidget):
                 q.setRenderer(self._por_simbolo(q))
             else:
                 q.setRenderer(QgsSingleSymbolRenderer(s))
-            if "Buzamiento" in campos:                     # el buzamiento escrito junto a cada dato
-                r = QgsPalLayerSettings()
-                r.fieldName = 'CASE WHEN "Buzamiento" > 0 THEN round("Buzamiento") END'     # sin el «0» de los
-                r.isExpression = True                                                          # datos sin medida
-                f = QgsTextFormat()
-                f.setSize(7)
-                r.setFormat(f)
-                q.setLabeling(QgsVectorLayerSimpleLabeling(r))
+            rotulo = simbolos.buzamiento(campos) if tipo == "punto" else None
+            if rotulo is not None:                         # el buzamiento escrito junto a cada dato
+                q.setLabeling(QgsVectorLayerSimpleLabeling(rotulo))
                 q.setLabelsEnabled(True)
-            elif tipo == "punto" and "Clase" in campos and ("Nombre" in campos or "Atributo" in campos):
+            elif tipo == "punto" and simbolos.etiqueta_mina(campos):
                 self._etiqueta_minas(q)
             if tipo == "punto":
                 # los símbolos están hechos para 1:100.000: más lejos que 1:250.000 los datos estructurales,
@@ -863,14 +861,14 @@ class PanelInsumos(QgsDockWidget):
                 q.setScaleBasedVisibility(True)
                 q.setMinimumScale(250000)
             for i, c in enumerate(campos):
-                if c in ("fid", "color_sgc", "icono_sgc"):
+                if c in ("fid", "color_sgc", "icono_sgc", "giro_sgc"):
                     q.setEditorWidgetSetup(i, QgsEditorWidgetSetup("Hidden", {}))
             principal = next((c for c in ("Símbolo", "Símbolo UG", "Símbolo UGM", "Nombre de la falla", "Clase",
                                           "Código", "COD",
                                           "SIMBOLO") if c in campos), "Plancha")
             q.setDisplayExpression(f'"{principal}"')
             filas = "".join(f'<br><small>{html.escape(c)}: [% "{c}" %]</small>' for c in campos
-                            if c not in ("fid", "color_sgc", "icono_sgc", principal))
+                            if c not in ("fid", "color_sgc", "icono_sgc", "giro_sgc", principal))
             q.setMapTipTemplate(f'<b>{html.escape(nombre)}: [% "{principal}" %]</b>{filas}')
             m = q.metadata()
             m.setTitle(f"{nombre} (mapa editable de la plancha)")
@@ -884,7 +882,9 @@ class PanelInsumos(QgsDockWidget):
             q.saveStyleToDatabase("estilo", "Colores del SGC", True, "")
             q.setCustomProperty(PROP_CLAVE, tabla)
             proy.addMapLayer(q, False)
-            sub.insertLayer(0, q)
+            nodo = sub.insertLayer(0, q)
+            if nombre.lower().startswith("estaciones geol"):
+                nodo.setItemVisibilityChecked(False)     # el mapa oficial no las dibuja: se prenden si se quieren
         # dibujo oficial del SGC (imagen del KMZ), apagado, para comparar con los símbolos armados en QGIS
         if dibujos:
             nombre_g = "Dibujo oficial del SGC (imagen del KMZ)"
@@ -910,12 +910,7 @@ class PanelInsumos(QgsDockWidget):
     @staticmethod
     def _etiqueta_minas(q):
         """El mineral o material de cada mina (Ca, Ba…) escrito junto a su símbolo."""
-        campos = q.fields().names()
-        expr = simbolos.ETIQUETA_MINA
-        if "Nombre" not in campos:
-            expr = expr.replace('nullif("Nombre", \'\'), ', "")
-        if "Atributo" not in campos:
-            expr = expr.replace(', nullif("Atributo", \'\')', "")
+        expr = simbolos.etiqueta_mina(q.fields().names())
         r = QgsPalLayerSettings()
         r.fieldName = expr
         r.isExpression = True
@@ -996,9 +991,18 @@ class PanelInsumos(QgsDockWidget):
         import collections
         conteo, colores = collections.Counter(), collections.defaultdict(collections.Counter)
         i_clase, i_color = q.fields().indexOf("Clase"), q.fields().indexOf("color_sgc")
+        campo = codigos.campo_codigo(q.fields().names())
+        i_cod, cods = q.fields().indexOf(campo) if campo else -1, collections.defaultdict(collections.Counter)
+        i_mapa, ocultos, sin_dibujar = q.fields().indexOf(EN_EL_MAPA), 0, "No dibujados en el mapa del SGC"
         for f in q.getFeatures():
             c = f.attribute(i_clase) or ""
+            if i_mapa >= 0 and f.attribute(i_mapa) == "No":
+                ocultos += 1
+                continue
             conteo[c] += 1
+            if i_cod >= 0:
+                v = str(f.attribute(i_cod) or "")
+                cods[c][v[:-2] if v.endswith(".0") else v] += 1
             if i_color >= 0 and f.attribute(i_color):
                 colores[c][f.attribute(i_color)] += 1
         categorias = []
@@ -1010,7 +1014,8 @@ class PanelInsumos(QgsDockWidget):
             if tipo == "linea":          # triángulos, flechas y barbillas como en las planchas del SGC
                 s = simbolos.linea(clase, nombre, color)
             elif simbolos.es_estructural_capa(nombre, q.fields().names()):
-                s = simbolos.estructural(clase, color, q.fields().names())
+                s = simbolos.estructural(clase, color, q.fields().names(),
+                                         cods[clase].most_common(1)[0][0] if cods[clase] else "")
             elif tipo == "punto" and simbolos.punto(clase, color) is not None:
                 s = simbolos.punto(clase, color)           # minas, dataciones, fósiles
             else:
@@ -1019,7 +1024,14 @@ class PanelInsumos(QgsDockWidget):
                 if capa_s.layerType() == "SimpleMarker" and capa_s.properties().get("name") == "line":
                     capa_s.setStrokeColor(QColor(color))       # la raya del rumbo: solo se ve el trazo
             categorias.append(QgsRendererCategory(clase, s, f"{clase} ({n})"))
-        return QgsCategorizedSymbolRenderer("Clase", categorias)
+        if not ocultos:
+            return QgsCategorizedSymbolRenderer("Clase", categorias)
+        # los datos que el SGC dejó fuera de su mapa (por amontonados) van apagados: se encienden en la leyenda
+        s = base.clone()
+        s.setColor(QColor("#9a9a9a"))
+        categorias.append(QgsRendererCategory(sin_dibujar, s, f"{sin_dibujar} ({ocultos})", False))
+        return QgsCategorizedSymbolRenderer(
+            f"if(\"{EN_EL_MAPA}\" = 'No', '{sin_dibujar}', coalesce(\"Clase\", ''))", categorias)
 
     # ============================================================== cierre
     def cerrar(self):

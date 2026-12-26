@@ -78,7 +78,8 @@ def buscar(simbolo, plancha):
     propia = next((o for o in opciones if str(plancha) in o[2]), None) if exacto else None
     if nom_ley:
         nombre, origen = nom_ley, "SGC, leyenda del mapa de la plancha"
-        edad = propia[1] if propia else ""
+        ley = tabla()["leyendas"][str(plancha)][s]         # [nombre, descripción] y, si se leyó, la edad
+        edad = ley[2] if len(ley) > 2 else (propia[1] if propia else "")
     elif propia:
         nombre, edad, origen = propia[0], propia[1], "SGC, misma plancha"
     elif opciones:

@@ -135,8 +135,20 @@ def reporte():
     return caja
 
 
+def toca_hoy():
+    """True la primera vez del día que se pregunta (y lo anota): la ventana no sale más de una vez al día."""
+    import datetime
+
+    from qgis.core import QgsSettings
+    hoy = datetime.date.today().isoformat()
+    if QgsSettings().value("insumos_geo/apoyo_dia", "") == hoy:
+        return False
+    QgsSettings().setValue("insumos_geo/apoyo_dia", hoy)
+    return True
+
+
 def ventana(padre):
-    """Ventana que sale al pulsar «Ver en el mapa» o «Descargar recortado» (pedido de Sergio, 9 dic 2026): el
+    """Ventana que sale al pulsar «Ver en el mapa» o «Descargar recortado», una vez al día (9 y 26 dic 2026): el
     botón de donar y la tarjeta de ORIGENIX, y «Aceptar» para cerrarla. No es modal: la tarea sigue corriendo."""
     from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
     d = QDialog(padre)

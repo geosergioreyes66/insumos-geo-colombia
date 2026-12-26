@@ -78,6 +78,8 @@ def describir(codigo, nombre_capa, tipo):
     if c in t.get(g, {}):
         if g == "estructurales" and c[:2] in ("41", "42", "43", "45"):   # 4nnnnn: medido por fotogeología
             return f"Inclinación por fotogeología {t[g][c]}"
+        if g == "estructurales" and c[:3] == "300":       # 300nnn: datos medidos en rocas ígneas (Estándares, p. 24)
+            return f"{t[g][c]} en roca ígnea"
         return t[g][c]
     if g == "otras_lineas" and c in t.get("lineas", {}):
         return t["lineas"][c]

@@ -46,6 +46,31 @@ class _Callado:
         return False
 
 
+# Planchas cuya geodatabase guarda en «Azimut» el RUMBO de la capa (regla de la mano derecha) y no la dirección del
+# buzamiento: el dato buza a Azimut + 90°. En las demás «Azimut» ya es la dirección del buzamiento. Revisadas las 172
+# geodatabases del índice el 26-dic-2026: contra el ángulo de los íconos del KMZ y, donde no hay KMZ, contra el
+# ángulo con que el PDF oficial dibuja cada símbolo. La 193 salió del MXD. La 248 y la 321 (sectores que ni el PDF ni
+# el KMZ muestran) quedan como dirección del buzamiento porque su Azimut va perpendicular a fallas y pliegues.
+AZIMUT_ES_RUMBO = frozenset("""41 46 57 63 67 73 74 77 78 84 94 95 107 118 122 123 138 154 173 174 329 330 351 373
+450 451 452 453 466 467 468 469 470 483 484 485 486 496 497 498 499 508 509 510""".split())
+
+
+def poner_giro(plancha, capa):
+    """giro_sgc en los datos estructurales de la geodatabase: hacia dónde buza el dato (o se hunde la lineación)."""
+    campo = next((k for k in capa["campos"] if k.lower() in ("azimut", "azimut del plano axial")), None)
+    if capa["tipo"] != "punto" or campo is None:
+        return
+    # en las lineaciones el azimut siempre es hacia donde se hunden (comprobado en la 74 y la 92)
+    mas = 90 if str(plancha).upper() in AZIMUT_ES_RUMBO and "lineacion" not in capa["nombre"].lower() else 0
+    for _, atr in capa["objetos"]:
+        try:
+            atr["giro_sgc"] = (float(str(atr.get(campo)).replace(",", ".")) + mas) % 360
+        except ValueError:
+            continue
+    if "giro_sgc" not in capa["campos"]:
+        capa["campos"].append("giro_sgc")
+
+
 def _es_gdbtable(datos):
     return datos is not None and len(datos) >= 4 and datos[:4] in (b"\x03\x00\x00\x00", b"\x04\x00\x00\x00")
 
@@ -188,6 +213,8 @@ def leer(carpeta, capas):
                 traducir["__clase"] = dom_codigo
             srs = lyr.GetSpatialRef()
             objetos = []
+            oculta = next((defn.GetFieldDefn(k).GetName() for k in range(defn.GetFieldCount())
+                           if defn.GetFieldDefn(k).GetName().lower() == "visibilidad"), None) if tipo == "punto" else None
             for f in lyr:
                 g = f.GetGeometryRef()
                 if g is None or g.IsEmpty():
@@ -200,12 +227,15 @@ def leer(carpeta, capas):
                     if v is not None and n in traducir:
                         v = traducir[n].get(str(v), v)
                     atr[titulo] = "" if v is None else (v.strip() if isinstance(v, str) else v)
+                if oculta:                     # el SGC no dibuja en su mapa los puntos con Visibilidad = 0
+                    atr["En el mapa del SGC"] = "No" if str(f.GetField(oculta)) == "0" else "Sí"
                 if "__clase" in traducir:
                     atr["Clase"] = traducir["__clase"].get(str(f.GetField("Codigo")), "")
                 objetos.append((g.ExportToWkb(), atr))
             if not objetos:
                 continue
-            titulos = [t for _, t in campos] + (["Clase"] if "__clase" in traducir else [])
+            titulos = [t for _, t in campos] + (["Clase"] if "__clase" in traducir else []) + \
+                (["En el mapa del SGC"] if oculta else [])
             salida.append(dict(nombre=legible, tipo=tipo, srs_wkt=srs.ExportToWkt() if srs else "",
                                campos=titulos, objetos=objetos))
         ds = None
