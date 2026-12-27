@@ -7,7 +7,7 @@ import tempfile
 
 from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCoordinateTransformContext,
                        QgsDistanceArea, QgsFeature, QgsField, QgsGeometry, QgsLayerMetadata,
-                       QgsPointXY, QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
+                       QgsMessageLog, QgsPointXY, QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
 
 from qgis.PyQt.QtCore import pyqtSignal
 
@@ -317,6 +317,55 @@ class TareaDescarga(QgsTask):
                 if tipo == "mapa" and n in self._marcos:
                     self._poner_en_sitio(n, ruta)
 
+    def _capa_kmz(self, n, ruta, carpeta, c, por_parte, juntas, dudosas):
+        """Una capa del KMZ de la plancha n: colores, rumbos e íconos, y sus objetos sumados a 'juntas'."""
+        from . import kmz_plancha
+        if kmz_plancha.parte(c["nombre"]) not in por_parte:
+            return                        # parte no pedida (p. ej. solo la estructural): ni se procesa
+        if c["tipo"] == "poligono":
+            if kmz_plancha.colores_sin_uso(c["objetos"]):
+                # el KMZ trae las unidades de un solo color o transparentes: el color verdadero sale de
+                # la imagen del mapa que viene en el mismo KMZ
+                try:
+                    kmz_plancha.colores_desde_imagen(ruta, c["objetos"], self.area)
+                except Exception as e:
+                    self.errores.append(f"Plancha {n}: los colores de las unidades no se pudieron tomar "
+                                        f"de la imagen del KMZ ({e})")
+            if "unidad" in kmz_plancha.tabla(c["nombre"]) and (kmz_plancha.colores_sin_uso(c["objetos"])
+                                                                or kmz_plancha.colores_grises(c["objetos"])):
+                dudosas.add(n)          # ni el KMZ ni su imagen traen los colores (194, 212, 213)
+            kmz_plancha.marcar_unidades(c["objetos"])
+        if c["tipo"] == "punto":
+            if n not in self.rumbos_gdb and "estructural" in kmz_plancha.tabla(c["nombre"]) and \
+                    not any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
+                try:
+                    self._rumbos_e00(n, c)      # sin geodatabase (la 280): la cobertura vieja dms_t.e00
+                except Exception as e:          # es un dato de más: sin él, el rumbo sale del ícono
+                    QgsMessageLog.logMessage(f"Plancha {n}: rumbos del E00 sin leer ({e})", "Insumos geo")
+            self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
+            if "estructural" in kmz_plancha.tabla(c["nombre"]):
+                self._rumbo_desde_icono(c)  # lo que siga sin rumbo: del ángulo del ícono (sin buzamiento)
+            if kmz_plancha.parte(c["nombre"]) == "estructural":
+                self._giro_del_mapa(c)      # hacia dónde lo dibujó el SGC, para girar el símbolo igual
+        hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
+        if c["tipo"] == "punto" and hrefs:
+            # el ícono del SGC de cada punto (ya girado): algunas planchas, como la 97, no traen rumbo
+            # ni buzamiento en los atributos y la orientación solo está en el ícono
+            try:
+                rutas = kmz_plancha.iconos_a_carpeta(ruta, hrefs, os.path.join(carpeta, f"plancha_{n}_iconos"))
+            except Exception:
+                rutas = {}
+            for _, a, _ in c["objetos"]:
+                a["icono_sgc"] = rutas.get(a.get("__icono"), "")
+            if "icono_sgc" not in c["campos"]:
+                c["campos"].append("icono_sgc")
+        # la clave sin mayúsculas ni tildes: el SGC escribe «Unidades geológicas» en unas planchas y
+        # «Unidades Geológicas» en otras, y las dos van a la misma tabla del GeoPackage
+        j = juntas.setdefault((kmz_plancha.tabla(c["nombre"]), c["tipo"]),
+                              dict(nombre=c["nombre"], tipo=c["tipo"], campos=[], objetos=[]))
+        j["campos"] += [k for k in c["campos"] if k not in j["campos"]]
+        j["objetos"] += [(n, g, atr, color) for g, atr, color in c["objetos"]]
+
     def _kmz(self, capas, a_salida, da):
         """Mapa editable de las planchas del área: baja el KMZ (o la geodatabase) de cada plancha y guarda cada
         capa como tabla del GeoPackage, recortada al área, con el número de plancha. 'capas': las entradas del
@@ -378,48 +427,10 @@ class TareaDescarga(QgsTask):
             except Exception as e:
                 self.errores.append(f"Dibujo del SGC de la plancha {n}: no se pudo sacar del KMZ ({e})")
             for c in capas_kmz:
-                if kmz_plancha.parte(c["nombre"]) not in por_parte:
-                    continue                      # parte no pedida (p. ej. solo la estructural): ni se procesa
-                if c["tipo"] == "poligono":
-                    if kmz_plancha.colores_sin_uso(c["objetos"]):
-                        # el KMZ trae las unidades de un solo color o transparentes: el color verdadero sale de
-                        # la imagen del mapa que viene en el mismo KMZ
-                        try:
-                            kmz_plancha.colores_desde_imagen(ruta, c["objetos"], self.area)
-                        except Exception as e:
-                            self.errores.append(f"Plancha {n}: los colores de las unidades no se pudieron tomar "
-                                                f"de la imagen del KMZ ({e})")
-                    if "unidad" in kmz_plancha.tabla(c["nombre"]) and (kmz_plancha.colores_sin_uso(c["objetos"])
-                                                                        or kmz_plancha.colores_grises(c["objetos"])):
-                        dudosas.add(n)          # ni el KMZ ni su imagen traen los colores (194, 212, 213)
-                    kmz_plancha.marcar_unidades(c["objetos"])
-                if c["tipo"] == "punto":
-                    if n not in self.rumbos_gdb and "estructural" in kmz_plancha.tabla(c["nombre"]) and \
-                            not any(str(a.get("Rumbo") or "").strip() for _, a, _ in c["objetos"]):
-                        self._rumbos_e00(n, c)      # sin geodatabase (la 280): la cobertura vieja dms_t.e00
-                    self._completar_rumbos(n, c)    # rumbo y buzamiento de la geodatabase vieja, si al KMZ le faltan
-                    if "estructural" in kmz_plancha.tabla(c["nombre"]):
-                        self._rumbo_desde_icono(c)  # lo que siga sin rumbo: del ángulo del ícono (sin buzamiento)
-                    if kmz_plancha.parte(c["nombre"]) == "estructural":
-                        self._giro_del_mapa(c)      # hacia dónde lo dibujó el SGC, para girar el símbolo igual
-                hrefs = {a["__icono"] for _, a, _ in c["objetos"] if a.get("__icono")}
-                if c["tipo"] == "punto" and hrefs:
-                    # el ícono del SGC de cada punto (ya girado): algunas planchas, como la 97, no traen rumbo
-                    # ni buzamiento en los atributos y la orientación solo está en el ícono
-                    try:
-                        rutas = kmz_plancha.iconos_a_carpeta(ruta, hrefs, os.path.join(carpeta, f"plancha_{n}_iconos"))
-                    except Exception:
-                        rutas = {}
-                    for _, a, _ in c["objetos"]:
-                        a["icono_sgc"] = rutas.get(a.get("__icono"), "")
-                    if "icono_sgc" not in c["campos"]:
-                        c["campos"].append("icono_sgc")
-                # la clave sin mayúsculas ni tildes: el SGC escribe «Unidades geológicas» en unas planchas y
-                # «Unidades Geológicas» en otras, y las dos van a la misma tabla del GeoPackage
-                j = juntas.setdefault((kmz_plancha.tabla(c["nombre"]), c["tipo"]),
-                                      dict(nombre=c["nombre"], tipo=c["tipo"], campos=[], objetos=[]))
-                j["campos"] += [k for k in c["campos"] if k not in j["campos"]]
-                j["objetos"] += [(n, g, atr, color) for g, atr, color in c["objetos"]]
+                try:
+                    self._capa_kmz(n, ruta, carpeta, c, por_parte, juntas, dudosas)
+                except Exception as e:      # una capa dañada no debe dejar sin mapa a las demás planchas
+                    self.errores.append(f"Plancha {n}, {c['nombre']}: no se pudo procesar ({e})")
         self.planchas_gdb = con_gdb
         self._plancha = ""
         self.paso.emit("Armando las capas y sus colores…")
@@ -669,7 +680,7 @@ class TareaDescarga(QgsTask):
         from urllib.parse import quote
         from osgeo import ogr, osr
         from qgis.core import QgsCoordinateReferenceSystem
-        from . import kmz_plancha
+        from . import e00, kmz_plancha
         rutas = kmz_plancha.indice(n).get("e00") or []
         carpeta = os.path.splitext(self.ruta)[0] + "_planchas_e00"
         for i, r in enumerate(rutas):
@@ -680,9 +691,16 @@ class TareaDescarga(QgsTask):
                 continue
             os.makedirs(carpeta, exist_ok=True)
             archivo = os.path.join(carpeta, f"plancha_{n}_dms_t_{i}.e00")
-            with open(archivo, "wb") as fh:
-                fh.write(datos)
-            ds = ogr.Open(archivo)
+            try:                        # la de la 205 viene comprimida y GDAL así no la lee
+                if e00.comprimido(datos):
+                    datos = e00.descomprimir(datos)
+                datos = e00.marcar_vacios(datos, ("RUM", "BUZ"))
+                with open(archivo, "wb") as fh:
+                    fh.write(datos)
+                ds = ogr.Open(archivo)
+            except Exception as e:      # cobertura dañada: se prueba la siguiente; el mapa sigue sin ella
+                ds = None
+                QgsMessageLog.logMessage(f"Plancha {n}: no se pudo leer {r} ({e})", "Insumos geo")
             capa = ds.GetLayerByName("LAB") if ds else None
             if capa is None or capa.GetLayerDefn().GetFieldIndex("RUM") < 0:
                 continue
@@ -702,17 +720,44 @@ class TareaDescarga(QgsTask):
             a4686 = QgsCoordinateTransform(crs, SRC, QgsProject.instance())
             celdas = {}
             for f in capa:
-                rum, g = f["RUM"], f.GetGeometryRef()
-                if rum in (None, "") or g is None:
+                rum, buz, g = f["RUM"], f["BUZ"], f.GetGeometryRef()
+                if str(buz).strip() == str(e00.VACIO):          # el SGC no lo escribió: no es una capa horizontal
+                    buz = None
+                if rum in (None, "") or str(rum).strip() == str(e00.VACIO) or g is None:
                     continue
                 p = a4686.transform(QgsPointXY(g.GetX(), g.GetY()))
                 celdas.setdefault((round(p.x(), 4), round(p.y(), 4)), []).append(
-                    (p.x(), p.y(), rum, f["BUZ"]))
+                    (p.x(), p.y(), rum, buz))
             ds = None
+            celdas = self._sin_corrimiento(celdas, c["objetos"])
             cerca = sum(1 for g, _, _ in c["objetos"] if self._mas_cercano(celdas, g) is not None)
             if celdas and cerca >= 0.5 * len(c["objetos"]):
                 self.rumbos_gdb[n] = celdas
                 return
+
+    def _sin_corrimiento(self, celdas, objetos):
+        """Las mismas celdas llevadas sobre los puntos del KMZ. La cobertura puede caer toda corrida unos metros por
+        el cambio de datum: la de la 205 queda a 16 m, siempre hacia el mismo lado, y con 15 m de tolerancia no
+        coincidía ningún punto. Se mide el corrimiento más común (hasta 22 m) y se descuenta solo si casi todos
+        los puntos tienen el mismo; si no, se devuelven como estaban."""
+        from statistics import median
+        dif = []
+        for g, _, _ in objetos:
+            q = self._mas_cercano(celdas, g, 22.0)
+            if q is not None:
+                p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+                dif.append((p.x() - q[0], p.y() - q[1]))
+        if len(dif) < max(3, 0.5 * len(objetos)):
+            return celdas
+        dx, dy = median(d[0] for d in dif), median(d[1] for d in dif)
+        iguales = sum(1 for d in dif if abs(d[0] - dx) < 2e-5 and abs(d[1] - dy) < 2e-5)        # unos 2 m
+        if iguales < 0.8 * len(dif):
+            return celdas
+        nuevas = {}
+        for q in (q for lista in celdas.values() for q in lista):
+            x, y = q[0] + dx, q[1] + dy
+            nuevas.setdefault((round(x, 4), round(y, 4)), []).append((x, y) + tuple(q[2:]))
+        return nuevas
 
     @staticmethod
     def _rumbo_desde_icono(c):
