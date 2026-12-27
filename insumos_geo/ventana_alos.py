@@ -1,10 +1,13 @@
 """Ventana de ALOS PALSAR 12,5 m: lista de escenas del área, qué bajar, cuenta de NASA Earthdata y descarga.
 
-La cuenta la escribe cada usuario. Si marca «Recordar», queda en el almacén cifrado de contraseñas de QGIS (el mismo
-de las conexiones WMS y PostGIS); si no, solo dura mientras la ventana exista. Nunca se escribe en archivos del plugin."""
+La cuenta la escribe cada usuario. Si marca «Recordar», en Windows queda en el Administrador de credenciales
+(credencial.py), que no pide contraseña maestra; en Mac y Linux, en el almacén cifrado de QGIS. Si no la marca, solo dura
+mientras la ventana exista. Nunca se escribe en archivos del plugin."""
 import glob
 import html
 import os
+import re
+from types import SimpleNamespace
 
 from qgis.core import (Qgis, QgsApplication, QgsAuthMethodConfig, QgsContrastEnhancement, QgsCoordinateReferenceSystem,
                        QgsCoordinateTransform, QgsGeometry, QgsLayerMetadata, QgsNetworkAccessManager, QgsProject,
@@ -17,7 +20,7 @@ from qgis.PyQt.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogB
                                  QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
                                  QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-from . import alos, temporal
+from . import alos, credencial, temporal
 from .servicios import SRC
 
 TITULO = "ALOS PALSAR 12,5 m"
@@ -30,7 +33,11 @@ MODOS = {"FBS": "HH", "FBD": "HH + HV", "PLR": "4 polarizaciones"}
 
 # ================================================================== cuenta
 def cuenta_guardada():
-    """(usuario, clave) del almacén cifrado de QGIS, o None. Puede pedir la contraseña maestra de QGIS."""
+    """(usuario, clave) o None. Solo una cuenta guardada en el almacén de QGIS puede pedir la contraseña maestra."""
+    if credencial.DISPONIBLE:
+        cuenta = credencial.leer()
+        if cuenta:
+            return cuenta
     ident = QgsSettings().value(AJUSTE, "")
     gestor = QgsApplication.authManager()
     if not ident or ident not in gestor.configIds():
@@ -46,8 +53,10 @@ def cuenta_guardada():
 
 
 def guardar_cuenta(usuario, clave):
-    """True si quedó en el almacén cifrado de QGIS."""
+    """True si quedó guardada: en Windows en su Administrador de credenciales; si no, en el almacén de QGIS."""
     olvidar_cuenta()
+    if credencial.DISPONIBLE:
+        return credencial.guardar(usuario, clave)
     gestor = QgsApplication.authManager()
     if not gestor.setMasterPassword(True):               # QGIS la pide si no está puesta; el usuario puede cancelar
         return False
@@ -67,6 +76,8 @@ def guardar_cuenta(usuario, clave):
 
 
 def olvidar_cuenta():
+    if credencial.DISPONIBLE:
+        credencial.borrar()
     ident = QgsSettings().value(AJUSTE, "")
     if ident:
         gestor = QgsApplication.authManager()
@@ -92,8 +103,12 @@ class DialogoCuenta(QDialog):
         f.addRow("Usuario:", self.usuario)
         f.addRow("Clave:", self.clave)
         v.addLayout(f)
-        self.recordar = QCheckBox("Recordarla en QGIS (cifrada con la contraseña maestra de QGIS)")
-        self.recordar.setChecked(False)                      # marcada, QGIS pide su contraseña maestra; para bajar no hace falta
+        self.recordar = QCheckBox("Guardar mi cuenta en este computador y no volver a pedirla" if credencial.DISPONIBLE else
+                                  "Recordarla en QGIS (cifrada con la contraseña maestra de QGIS)")
+        self.recordar.setChecked(False)                      # el computador puede ser compartido: lo decide el usuario
+        if credencial.DISPONIBLE:
+            self.recordar.setToolTip("Queda cifrada en el Administrador de credenciales de Windows, con su sesión.\n"
+                                     "Para cambiarla o quitarla use el botón «Cuenta NASA…».")
         v.addWidget(self.recordar)
         b = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         b.button(QDialogButtonBox.StandardButton.Ok).setText("Aceptar")
@@ -121,6 +136,7 @@ class VentanaAlos(QDialog):
         self.texto_area = ""
         self.escenas = []
         self.cuenta = None                    # solo en memoria
+        self.previas = {}                     # lo temporal ya bajado en esta sesión: {pedido: resultado}
         self.t_buscar = self.t_bajar = None
         self.resp_vista = None
         self.huella = QgsRubberBand(self.canvas, Qgis.GeometryType.Polygon)
@@ -347,7 +363,7 @@ class VentanaAlos(QDialog):
         self.cuenta = d.datos()
         if d.recordar.isChecked():
             if not guardar_cuenta(*self.cuenta):
-                QMessageBox.information(self, TITULO, "QGIS no la guardó (falta la contraseña maestra). Sirve mientras "
+                QMessageBox.information(self, TITULO, "La cuenta no quedó guardada. Sirve mientras "
                                                       "QGIS esté abierto.")
         else:
             olvidar_cuenta()                                  # la guardada antes ya no manda
@@ -373,7 +389,29 @@ class VentanaAlos(QDialog):
             crs = QgsCoordinateReferenceSystem("EPSG:9377")
         return base, crs, temp
 
+    def _pedido(self, escenas):
+        """Lo que distingue una descarga de otra: mismas escenas, capas, área, sistema y alturas = mismo resultado."""
+        crs = QgsProject.instance().crs()
+        return (tuple(sorted(e["nombre"] for e in escenas)), tuple(self.pedidos()), self.area.asWkt(6),
+                crs.authid() or crs.toWkt(), self.c_mar.isChecked())
+
+    def _repetida(self):
+        """Si eso mismo ya se bajó como temporal, lo vuelve a mostrar arriba en vez de hacer otra copia igual."""
+        previa = self.previas.get(self._pedido(self.marcadas())) if self.r_temporal.isChecked() else None
+        if previa is None or not all(os.path.exists(s[2]) for s in previa.salidas):
+            return False
+        self.usadas, self.temporal = self.marcadas(), True
+        self.b_carpeta.setVisible(False)
+        n = self._cargar(previa)
+        if not n:
+            return False
+        self.estado.setText(f"<b>Ya estaba bajada:</b> la puse arriba en la lista de capas, en el grupo "
+                            f"«{self.nombre_grupo}».<br>Es temporal: se borra al cerrar QGIS.")
+        return True
+
     def _bajar(self):
+        if self._repetida():
+            return
         if self.cuenta is None:
             self.cuenta = cuenta_guardada()
         if self.cuenta is None and not self._pedir_cuenta():
@@ -405,6 +443,7 @@ class VentanaAlos(QDialog):
                 return
             QgsProject.instance().removeMapLayers(abiertas)
         self.usadas, self.temporal = escenas, temp
+        self.pedido = self._pedido(escenas) if temp and not zips else None
         self.b_carpeta.setVisible(False)
         self.t_bajar = alos.TareaAlos(escenas, self.pedidos(), self.area, base, crs, cuenta, self.c_mar.isChecked(),
                                       self._terminado, zips)
@@ -426,12 +465,15 @@ class VentanaAlos(QDialog):
             self.cuenta = None                                # la mala no se reusa: se vuelve a pedir
             olvidar_cuenta()
         n = self._cargar(t) if t.salidas else 0
+        if n and not cancelada and not t.errores and self.pedido is not None:
+            self.previas[self.pedido] = SimpleNamespace(salidas=list(t.salidas), base=t.base, errores=[])
         if cancelada:
             self.estado.setText("Descarga cancelada.")
         elif n:
-            texto = f"<b>Listo:</b> {n} capa{'s' if n > 1 else ''} en el mapa, en el grupo «{self._grupo(t)}».<br>"
+            texto = f"<b>Listo:</b> {n} capa{'s' if n > 1 else ''} en el mapa, arriba en la lista de capas, en el grupo «{self.nombre_grupo}».<br>"
             if self.temporal:
-                texto += "Son temporales: se borran al cerrar QGIS."
+                texto += ("Son temporales: se borran al cerrar QGIS. Si las quita del mapa, pulse «Descargar» y vuelven "
+                          "sin bajarlas otra vez.")
             else:
                 self.carpeta = os.path.dirname(t.base)
                 texto += "Guardado en: " + ", ".join(html.escape(os.path.normpath(s[2])) for s in t.salidas)
@@ -452,10 +494,32 @@ class VentanaAlos(QDialog):
         return "Insumos: " + os.path.basename(t.base)
 
     def _cargar(self, t):
+        """Pone las capas en un grupo nuevo, arriba de todo y encendido. Reusar el grupo viejo las dejaba al final de él,
+        a veces apagadas o debajo de otro mapa, y parecía que no había bajado nada (26 dic 2026)."""
         proy = QgsProject.instance()
-        grupo = self.panel._grupo(self._grupo(t))
-        n = 0
+        raiz = proy.layerTreeRoot()
+        en_mapa = {os.path.normcase(os.path.abspath(c.source().split("|")[0])): c for c in proy.mapLayers().values()}
+        for g in raiz.findGroups(True):                       # los que quedaron sin capas al quitarlas o reemplazarlas
+            if not g.children() and re.fullmatch(re.escape(self._grupo(t)) + r"( \d+)?", g.name()):
+                g.parent().removeChildNode(g)
+        nombre, k = self._grupo(t), 1
+        while raiz.findGroup(nombre + (f" {k}" if k > 1 else "")) is not None:
+            k += 1
+        self.nombre_grupo = nombre + (f" {k}" if k > 1 else "")
+        grupo = raiz.insertGroup(0, self.nombre_grupo)
+        n, ultima = 0, None
         for clave, titulo, ruta, nota in t.salidas:
+            ya = en_mapa.get(os.path.normcase(os.path.abspath(ruta)))
+            nodo = raiz.findLayer(ya.id()) if ya is not None else None
+            if nodo is not None:                              # sigue en el mapa: se sube tal cual, con su estilo
+                padre, copia = nodo.parent(), nodo.clone()
+                grupo.addChildNode(copia)
+                copia.setItemVisibilityChecked(True)
+                padre.removeChildNode(nodo)
+                if padre is not raiz and not padre.children() and padre.parent() is not None:
+                    padre.parent().removeChildNode(padre)
+                n, ultima = n + 1, ultima or ya
+                continue
             if self.temporal:
                 titulo += " (temporal)"
             r = QgsRasterLayer(ruta.replace("\\", "/"), titulo)
@@ -475,7 +539,16 @@ class VentanaAlos(QDialog):
                                      QgsRasterMinMaxOrigin.Limits.CumulativeCut)
             proy.addMapLayer(r, False)
             grupo.addLayer(r)
-            n += 1
+            n, ultima = n + 1, ultima or r
+        if ultima is None:
+            raiz.removeChildNode(grupo)
+            return 0
+        self.iface.setActiveLayer(ultima)                     # queda resaltada en la lista de capas
+        caja = QgsCoordinateTransform(ultima.crs(), self.canvas.mapSettings().destinationCrs(),
+                                      proy).transformBoundingBox(ultima.extent())
+        if not self.canvas.extent().intersects(caja):         # solo si el mapa está mirando a otra parte
+            self.canvas.setExtent(caja)
+            self.canvas.refresh()
         return n
 
     # ------------------------------------------------------------- cierre

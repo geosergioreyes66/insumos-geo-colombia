@@ -156,7 +156,7 @@ def consultar(capa, x, y):
                     nombre, edad, desc = nombre or nombre2, edad or edad2, desc or desc2
                     if not edad and unidades.edad_por_simbolo(s):
                         edad = unidades.edad_por_simbolo(s) + " (según el símbolo)"
-                    ficha = {"__titulo": " – ".join(v for v in (s, nombre) if v) or c["nombre"], "__desc": desc,
+                    ficha = {"__titulo": " – ".join(v for v in dict.fromkeys((s, nombre)) if v) or c["nombre"], "__desc": desc,
                              "Capa": c["nombre"], "Plancha": n, "Edad": edad, "Origen del nombre": origen}
                     ficha.update(_otros(atr, c["campos"]))
                     ficha["Fuente"] = c["fuente"]

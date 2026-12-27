@@ -47,7 +47,8 @@ def edad_por_simbolo(simbolo):
         tras = resto.lstrip("-/_ ")[m2.end():]
         if tras and not (tras[0].islower() or tras[0].isdigit()):
             m2 = None
-    if not m2 and resto and not (resto[0].islower() or resto[0] in "-/_ " or resto[0].isdigit()):
+    if not m2 and resto and not (resto[0].islower() or resto[0] in "-/_ " or resto[0].isdigit()) \
+            and not m.group(1)[-1].isdigit():          # «J1Ma», «J2Se»: el número ya dice la edad sin confusión
         return ""                                     # otra mayúscula: no es la convención esperada
     edad = _EDADES[m.group(1)]
     if m2:
@@ -61,11 +62,19 @@ def leyenda(simbolo, plancha):
     return (v[0], v[1]) if v else ("", "")
 
 
+def _es_nombre(s):
+    """«Formación Siamaná», «Neis de Macuira»: en las planchas 5, 6 y 10 el campo del símbolo trae el nombre."""
+    return len(s) > 12 and " " in s and re.search(r"[a-záéíóúñ]{4,}", s) is not None
+
+
 def buscar(simbolo, plancha):
     """(nombre, edad, origen, descripción). origen dice de dónde salió: '' si no se encontró nada."""
     global _MINUSCULAS
     s = (simbolo or "").strip()
     nom_ley, desc_ley = leyenda(s, plancha)
+    if _es_nombre(s):
+        ley = tabla().get("leyendas", {}).get(str(plancha), {}).get(s, [])
+        return s, ley[2] if len(ley) > 2 else "", "SGC, misma plancha", desc_ley
     nombres = tabla().get("nombres", {})
     opciones, exacto = nombres.get(s, []), True
     if not opciones and s:                            # «PDs» y «pDs»: el mismo símbolo escrito distinto
@@ -77,16 +86,17 @@ def buscar(simbolo, plancha):
     nombre = edad = origen = ""
     propia = next((o for o in opciones if str(plancha) in o[2]), None) if exacto else None
     if nom_ley:
-        nombre, origen = nom_ley, "SGC, leyenda del mapa de la plancha"
+        nombre = nom_ley                                  # los que no están en la leyenda dicen de dónde salieron
+        origen = tabla().get("origen", {}).get(str(plancha), {}).get(s) or "SGC, leyenda del mapa de la plancha"
         ley = tabla()["leyendas"][str(plancha)][s]         # [nombre, descripción] y, si se leyó, la edad
         edad = ley[2] if len(ley) > 2 else (propia[1] if propia else "")
     elif propia:
         nombre, edad, origen = propia[0], propia[1], "SGC, misma plancha"
-    elif opciones:
+    elif opciones and s not in tabla().get("sin_probable", {}).get(str(plancha), []):
         o = opciones[0]
         nombre, edad = o[0], o[1]
         origen = f"probable: mismo símbolo en la plancha {', '.join(o[2][:4])}" + ("…" if len(o[2]) > 4 else "")
-    if not edad:
+    if not edad and s != "Nieve":                         # no es un símbolo: la N no es de Neógeno
         edad = edad_por_simbolo(s)
         if edad:
             edad += " (según el símbolo)"

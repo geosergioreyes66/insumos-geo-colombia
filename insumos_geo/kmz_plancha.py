@@ -456,17 +456,19 @@ def marcar_unidades(objetos):
     if mejor is None:
         # sin colores (la 212: relleno transparente y la imagen casi vacía) no se puede ver cuál campo da el color:
         # el primero, por nombre, que tenga valores cortos y sin espacios, como un símbolo («Qtp», «K1u»)
-        for nombre in ("simboloug", "simbolo", "símboloug", "símbolo", "nombreug", "codigo", "código", "cod", "ug"):
+        for nombre in ("simboloug", "simbolo", "símboloug", "símbolo", "nombreug", "codigo", "código", "cod", "ug",
+                       "unidad"):                                 # «Unidad»: la 159 («Qp», «Qac»)
             campo = next((k for k in campos if _norm(k) == nombre), None)
             valores = [atr.get(campo, "").strip() for _, atr, _ in objetos] if campo else []
             if any(valores) and all(len(v) <= 12 and " " not in v and not re.fullmatch(r"[\d.,\-]+", v)
-                                    for v in valores if v):
+                                    for v in valores if v not in ("", "0")):
                 mejor = campo
                 break
     if mejor is None:
         return
     for _, atr, _ in objetos:
         s = atr.get(mejor, "").strip()
+        s = "" if s == "0" else s                 # la 36 y la 37 ponen «0» a lo que quedó sin unidad (agua)
         atr["__simbolo"] = s
         for k, v in atr.items():
             if k != mejor and not k.startswith("__") and _norm(k) in _CAMPOS_NOMBRE and v and \

@@ -9,6 +9,8 @@ from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransfor
                        QgsDistanceArea, QgsFeature, QgsField, QgsGeometry, QgsLayerMetadata,
                        QgsPointXY, QgsProject, QgsTask, QgsVectorFileWriter, QgsVectorLayer, QgsWkbTypes)
 
+from qgis.PyQt.QtCore import pyqtSignal
+
 from . import dem as modulo_dem
 from .red import pedir
 from .servicios import SRC, ErrorServicio, definicion, partes_en, poligono_esri, post_json
@@ -61,6 +63,8 @@ def _unir_campos_por_mayusculas(j):
 
 
 class TareaDescarga(QgsTask):
+    paso = pyqtSignal(str)      # qué está haciendo, para mostrarlo debajo de la barra
+
     def __init__(self, capas, dems, area4686, texto_area, ruta_gpkg, crs_salida, con_pdf=False, agregar=False):
         """agregar=True: si el GeoPackage ya existe (misma área), se le agregan o reemplazan solo las tablas de
         estas capas y se conservan las que ya tenía (bajar geología y después fallas deja las dos)."""
@@ -77,13 +81,28 @@ class TareaDescarga(QgsTask):
         self.rumbos_gdb = {}    # plancha -> rumbos de su geodatabase vieja, para los puntos del KMZ (_completar_rumbos)
         self.kmz_dibujo = []    # (plancha, capa, tif, clave del catálogo): dibujo oficial del SGC sacado del KMZ, como imagen
         self.kmz = []           # (tabla, nombre, tipo, n objetos, clave del catálogo): mapa editable de planchas
-        self.errores = []
+        self.errores = []       # lo que falló
+        self.avisos = []        # lo que hay que saber, sin que nada haya fallado («Tenga en cuenta» del panel)
         self.al_terminar = None
+        self._tramo = (0, 1)    # (capas ya hechas, total): la parte de la barra que le toca a la capa actual
+        self._plancha = ""      # «Plancha 346 (2 de 3)»
         # con_pdf="mapa" («Ver en el mapa»): solo el mapa de cada plancha, sin la memoria. cache_pdf: carpeta donde
         # se guarda una copia de cada PDF bajado, para no volver a bajarlo en la vista siguiente
         self.cache_pdf = None
 
     # -------------------------------------------------------------- utilidades
+    def _va_en(self, n, i, total):
+        """Empieza la plancha n (la número i de total). Con planchas solo en PDF una capa tarda minutos: sin esto la barra
+        se quedaba quieta y parecía que el plugin se había pegado (26 dic 2026)."""
+        k, pasos = self._tramo
+        self.setProgress(100.0 * (k + (i - 1) / max(total, 1)) / pasos)
+        self._plancha = f"Plancha {n} ({i} de {total})"
+        self.paso.emit(f"{self._plancha}: buscando el mapa editable…")
+
+    def _haciendo(self, texto):
+        if self._plancha:
+            self.paso.emit(f"{self._plancha}: {texto}")
+
     def _escribir(self, capa_mem, tabla, primera):
         op = QgsVectorFileWriter.SaveVectorOptions()
         op.driverName = "GPKG"
@@ -132,6 +151,8 @@ class TareaDescarga(QgsTask):
             for k, capa in enumerate(self.capas):
                 if self.isCanceled():
                     return False
+                self._tramo, self._plancha = (k, pasos), ""
+                self.paso.emit(f"{capa['nombre']}…")
                 try:
                     if capa.get("tipo") == "imagen":
                         self._imagen(capa)
@@ -150,6 +171,7 @@ class TareaDescarga(QgsTask):
             for k, d in enumerate(self.dems):
                 if self.isCanceled():
                     return False
+                self.paso.emit(f"{d['nombre']}…")
                 try:
                     tif = f"{base}_{d['clave']}.tif"
                     z, res = modulo_dem.armar_dem(d, self.area, tif, self.crs, self.isCanceled)
@@ -272,8 +294,10 @@ class TareaDescarga(QgsTask):
         carpeta = os.path.splitext(self.ruta)[0] + "_planchas_pdf"
         os.makedirs(carpeta, exist_ok=True)
         titulo = capa.get("titulo")
-        for f in objetos:
+        objetos = list(objetos)
+        for i, f in enumerate(objetos, 1):
             n = _numero(f[titulo]) if titulo in f.fields().names() else str(f.id())
+            self._va_en(n, i, len(objetos))
             for campo, tipo in capa["pdf"]:
                 if self.isCanceled():
                     return
@@ -308,11 +332,12 @@ class TareaDescarga(QgsTask):
         os.makedirs(carpeta, exist_ok=True)
         juntas, sin_kmz, con_gdb, sin_mapa = {}, [], [], []
         dudosas, marcos = set(), {}       # planchas sin los colores verdaderos de las unidades; su contorno
-        for o in sorted(objs, key=lambda o: str((o.get("properties") or {}).get("ECG_NUMR_P"))):
+        for i, o in enumerate(sorted(objs, key=lambda o: str((o.get("properties") or {}).get("ECG_NUMR_P"))), 1):
             if self.isCanceled():
                 return
             p = o.get("properties") or {}
             n = _numero(p.get("ECG_NUMR_P"))
+            self._va_en(n, i, len(objs))
             if str(p.get("ECG_VECTOR") or "").strip() == "SinCartografiaGeologica" or \
                     str(p.get("ECG_SIMBL") or "").strip().lower().startswith("sin cartograf"):
                 sin_mapa.append(n)          # p. ej. la 462 (Mitú): el SGC nunca hizo ese mapa; no hay nada que bajar
@@ -396,16 +421,19 @@ class TareaDescarga(QgsTask):
                 j["campos"] += [k for k in c["campos"] if k not in j["campos"]]
                 j["objetos"] += [(n, g, atr, color) for g, atr, color in c["objetos"]]
         self.planchas_gdb = con_gdb
+        self._plancha = ""
+        self.paso.emit("Armando las capas y sus colores…")
         if dudosas and "geologia" in por_parte:
             self._colores_desde_pdf(juntas, dudosas, marcos)
         if sin_mapa:
-            self.errores.append(f"La plancha {', '.join(sin_mapa)} no tiene cartografía geológica: el SGC aún no ha "
+            self.avisos.append(f"La plancha {', '.join(sin_mapa)} no tiene cartografía geológica: el SGC aún no ha "
                                 f"hecho ese mapa 1:100.000, así que esa parte del área queda vacía. Para verla, "
                                 f"marque el Atlas Geológico 1:500.000 o la geología 2023")
         con_pdf = [n for n in sin_kmz if any(k == n for k, _ in self.planchas)]
         if con_pdf:
-            self.errores.append(f"Mapa editable: la plancha {', '.join(con_pdf)} no tiene editable (KMZ ni "
-                                f"geodatabase) que el SGC entregue; en su lugar quedó su mapa en PDF, como imagen")
+            self.avisos.append(f"Mapa editable: la plancha {', '.join(con_pdf)} no tiene editable (KMZ ni "
+                                f"geodatabase) que el SGC entregue; en su lugar quedó su mapa en PDF, como imagen. Para tener capas "
+                                f"editables ahí, marque la geología 2023 o el Atlas Geológico 1:500.000")
         if not juntas:
             if sin_kmz or sin_mapa:
                 return                            # solo hubo planchas sin KMZ (quedaron sus PDF) o sin mapa
@@ -515,12 +543,13 @@ class TareaDescarga(QgsTask):
                 continue
             tif = next((t for k, t in self.planchas if k == n), None)
             if tif is None:
-                n_pl, n_pdf, n_err = len(self.planchas), len(self.pdfs), len(self.errores)
+                n_pl, n_pdf, n_err, n_av = len(self.planchas), len(self.pdfs), len(self.errores), len(self.avisos)
                 p, geom = marcos.get(n, ({}, None))
                 if not self._pdf_georref_sgc(n) and geom:
                     self._pdf_en_lugar_de_kmz(n, p, geom)
                 tif = next((t for k, t in self.planchas[n_pl:] if k == n), None)
-                del self.planchas[n_pl:], self.pdfs[n_pdf:], self.errores[n_err:]    # no se pidió el PDF
+                # no se pidió el PDF: ni la imagen ni sus mensajes
+                del self.planchas[n_pl:], self.pdfs[n_pdf:], self.errores[n_err:], self.avisos[n_av:]
             if not tif:
                 self.errores.append(f"Plancha {n}: su mapa en PDF no se pudo bajar; las unidades quedan con colores "
                                     f"aproximados (los más usados por el SGC para cada símbolo)")
@@ -798,6 +827,7 @@ class TareaDescarga(QgsTask):
         if copia and os.path.exists(copia) and os.path.getsize(copia) > 1000:
             shutil.copyfile(copia, ruta)          # ya se bajó en una vista anterior
             return True
+        self._haciendo("bajando el mapa en PDF (puede pesar hasta 50 MB)…")
         _, datos = pedir(url.strip().replace("http://", "https://", 1), self.isCanceled)
         if not datos.startswith(b"%PDF"):
             return False
@@ -829,6 +859,7 @@ class TareaDescarga(QgsTask):
             tif = pdf[:-4] + ".tif"
             if os.path.exists(tif + ".ubicacion_original.json"):     # un ajuste con puntos anterior ya no aplica
                 os.remove(tif + ".ubicacion_original.json")
+            self._haciendo("convirtiendo el PDF en imagen…")
             kmz_plancha.pdf_georref_a_tif(pdf, tif)
         except Exception:
             return False
@@ -848,7 +879,7 @@ class TareaDescarga(QgsTask):
         os.makedirs(carpeta, exist_ok=True)
         url = str(props.get("ECG_URL_PL") or "").strip()
         if not url.startswith("http"):
-            self.errores.append(f"Plancha {n}: el SGC no publica ni editable ni PDF del mapa")
+            self.avisos.append(f"Plancha {n}: el SGC no publica ni editable ni PDF del mapa")
             return
         pdf = os.path.join(carpeta, f"plancha_{n}_mapa.pdf")
         if not self._bajar_pdf(url, pdf):
@@ -871,10 +902,11 @@ class TareaDescarga(QgsTask):
         if os.path.exists(tif + ".ubicacion_original.json"):     # un ajuste con puntos anterior ya no aplica
             os.remove(tif + ".ubicacion_original.json")
         try:
+            self._haciendo("poniendo el PDF en su sitio (hasta un minuto)…")
             _, aviso = georreferenciar(pdf, self._marcos[n], tif)
             self.planchas.append((n, tif))
             if aviso:
-                self.errores.append(f"Plancha {n}: {aviso}")
+                self.avisos.append(f"Plancha {n}: {aviso}")
         except Exception as e:
             self.errores.append(f"Plancha {n}: el PDF se guardó, pero no se pudo poner en el mapa ({e})")
 

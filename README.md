@@ -6,7 +6,7 @@ las capas y el plugin las trae recortadas, con su simbología y con los atributo
 Reúne en una sola ventana servicios públicos del Servicio Geológico Colombiano (SGC) y del IGAC que normalmente
 hay que buscar uno por uno, además de las planchas geológicas 1:100.000 del SGC en formato editable.
 
-Versión 1.7.1 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
+Versión 1.7.2 · QGIS 3.34 o posterior (probado en QGIS 4) · Licencia GPL v2 o posterior
 
 ## Qué hace
 
@@ -41,7 +41,7 @@ geojson, kml/kmz, dxf…) o un polígono dibujado en el mapa, a mano alzada o po
 
 ## Instalación
 
-1. Descargue el zip de la última versión (`insumos_geo-1.7.1.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
+1. Descargue el zip de la última versión (`insumos_geo-1.7.2.zip`) en la sección [Releases](https://github.com/geosergioreyes66/insumos-geo-colombia/releases).
 2. En QGIS: *Complementos › Administrar e instalar complementos › Instalar a partir de ZIP*, elija el archivo e
    instale.
 3. El panel se abre con su botón en la barra de herramientas o en *Complementos › Insumos geo Colombia*.
@@ -55,7 +55,8 @@ Necesita conexión a internet: todo se consulta en línea, en los servicios de c
 
 Buscar escenas no pide cuenta; bajarlas sí. Cada persona usa la suya, que es gratuita
 ([crear cuenta](https://urs.earthdata.nasa.gov/users/new)). El usuario y la clave solo se envían a
-`urs.earthdata.nasa.gov` y, si marca «Recordarla», quedan en el almacén cifrado de contraseñas de QGIS. También puede
+`urs.earthdata.nasa.gov`. Si marca la casilla para guardarla, en Windows queda cifrada en el Administrador de credenciales
+y no se vuelve a pedir; en Mac y Linux, en el almacén de contraseñas de QGIS. Se cambia con «Cuenta NASA…». También puede
 bajar el zip en el navegador y recortarlo con «Usar un zip ya bajado…», sin escribir la clave en QGIS.
 
 Lo que baje puede quedar como **capa temporal**, que se borra al cerrar QGIS, o en la carpeta y con el nombre que escoja en

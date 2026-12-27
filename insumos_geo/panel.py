@@ -204,6 +204,10 @@ class PanelInsumos(QgsDockWidget):
         self.progreso = QProgressBar()
         self.progreso.setVisible(False)
         v.addWidget(self.progreso)
+        self.paso = QLabel()                           # qué está haciendo la descarga en este momento
+        self.paso.setWordWrap(True)
+        self.paso.setVisible(False)
+        v.addWidget(self.paso)
         caja.addWidget(g3)
 
         # ---------------- 4. Información
@@ -432,8 +436,11 @@ class PanelInsumos(QgsDockWidget):
         t.cache_pdf = os.path.join(carpeta, "cache_planchas_pdf")
         t.al_terminar = self._vista_terminada
         t.progressChanged.connect(lambda p: self.progreso.setValue(int(p)))
+        t.paso.connect(self.paso.setText)
         self.progreso.setValue(0)
         self.progreso.setVisible(True)
+        self.paso.setText("Empezando…")
+        self.paso.setVisible(True)
         self.tareas.append(t)
         self._bloquear()
         QgsApplication.taskManager().addTask(t)
@@ -568,8 +575,11 @@ class PanelInsumos(QgsDockWidget):
         t = TareaDescarga(vec, dems, g, texto, ruta, crs, con_pdf=True, agregar=agregar)
         t.al_terminar = self._descarga_terminada
         t.progressChanged.connect(lambda p: self.progreso.setValue(int(p)))
+        t.paso.connect(self.paso.setText)
         self.progreso.setValue(0)
         self.progreso.setVisible(True)
+        self.paso.setText("Empezando…")
+        self.paso.setVisible(True)
         self.tareas.append(t)
         self._bloquear()
         QgsApplication.taskManager().addTask(t)
@@ -671,6 +681,7 @@ class PanelInsumos(QgsDockWidget):
         if t in self.tareas:
             self.tareas.remove(t)
         self.progreso.setVisible(False)
+        self.paso.setVisible(False)
         proy = QgsProject.instance()
         grupo = self._grupo(nombre_grupo)
         # Vista: las capas se van sumando, como capas temporales de QGIS, aunque el área haya cambiado (con el área
@@ -788,16 +799,21 @@ class PanelInsumos(QgsDockWidget):
             if getattr(t, "planchas", None):
                 resumen += (f"; el mapa de la plancha {', '.join(n for n, _ in t.planchas)} quedó en el mapa, "
                             "en su sitio")
+        avisos = list(dict.fromkeys(getattr(t, "avisos", [])))
+        en_cuenta = "\n\nTenga en cuenta:\n• " + "\n• ".join(avisos) if avisos else ""
         if t.errores:
             from . import apoyo
-            apoyo.anotar(t.errores)                    # para el botón «Reportar un error» del final del panel
+            apoyo.anotar(avisos + t.errores)           # para el botón «Reportar un error» del final del panel
             caja = QMessageBox(QMessageBox.Icon.Warning, TITULO,
-                               resumen + ".\n\nNo se pudo:\n• " + "\n• ".join(t.errores), parent=self)
+                               resumen + ".\n\nNo se pudo:\n• " + "\n• ".join(t.errores) + en_cuenta, parent=self)
             reportar = caja.addButton("Reportar este error", QMessageBox.ButtonRole.ActionRole)
             caja.addButton(QMessageBox.StandardButton.Ok)
             caja.exec()
             if caja.clickedButton() is reportar:
                 apoyo.abrir(apoyo.url_reporte())
+        elif avisos:                                   # nada falló: sin triángulo ni botón de reportar
+            QMessageBox(QMessageBox.Icon.Information, TITULO, resumen + "." + en_cuenta,
+                        QMessageBox.StandardButton.Ok, self).exec()
         else:
             self.iface.messageBar().pushMessage(TITULO, resumen, Qgis.MessageLevel.Success, 10)
 
@@ -975,8 +991,8 @@ class PanelInsumos(QgsDockWidget):
             if sim is None:        # sin código o fuera de la carta: el color del KMZ o del mapa PDF
                 sim = QgsFillSymbol.createSimple({"color": color, "outline_color": "90,90,90,255",
                                                   "outline_width": "0.1"})
-            texto = s or "(sin símbolo)"
-            if nom:
+            texto = s or "(el SGC no le puso unidad: agua u otra zona)"
+            if nom and nom.most_common(1)[0][0] != s:      # en la 5, la 6 y la 10 el símbolo ya es el nombre
                 texto += f" – {nom.most_common(1)[0][0]}" + (" (?)" if probable else "")
             if edad:
                 texto += f" · {edad.most_common(1)[0][0]}"

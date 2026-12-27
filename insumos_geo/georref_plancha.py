@@ -36,6 +36,53 @@ def esquinas_gauss(geom4686, epsg="EPSG:3116"):
 _textos = {}
 
 
+def _texto_pesado(pdf):
+    """Texto de un PDF cuyo dibujo es tan grande que pypdf se niega a abrirlo (la 324: 354 MB ya descomprimido; su
+    límite son 75). Se descomprime aparte y a pypdf solo se le dan los bloques de texto (BT … ET), sin el dibujo.
+    Sirve para leer la nota del datum; no da la posición de los rótulos. '' si tampoco se puede."""
+    import zlib
+    from contextlib import nullcontext
+    try:
+        from pypdf import PdfReader
+        from pypdf.generic import DecodedStreamObject, NameObject
+        try:                                             # otro tope, el del archivo: la 53 trae 75,2 MB y la 79, 116,8
+            from pypdf._configuration import apply_configuration
+            sin_tope = apply_configuration(maximum_declared_stream_length=max(75000000, os.path.getsize(pdf)))
+        except Exception:                                # pypdf anteriores, sin esa opción
+            sin_tope = nullcontext()
+        with sin_tope:                                   # solo mientras se lee: pypdf lo comparten otros complementos
+            pag = PdfReader(pdf).pages[0]
+            partes = pag["/Contents"].get_object()
+            partes = [p.get_object() for p in partes] if isinstance(partes, list) else [partes]
+        bloques = []
+        cola = b""                                       # un bloque puede empezar en un trozo y acabar en el otro
+        for p in partes:
+            filtro = p.get("/Filter")
+            if filtro not in (None, "/FlateDecode", ["/FlateDecode"]):
+                return ""
+            d = zlib.decompressobj()
+            crudo = p._data
+            while crudo:                                  # de a 16 MB, para no llenar la memoria
+                if filtro is None:                        # la 53 y la 79 vienen sin comprimir
+                    cola, crudo = cola + crudo[:1 << 24], crudo[1 << 24:]
+                else:
+                    cola, crudo = cola + d.decompress(crudo, 1 << 24), d.unconsumed_tail
+                fin = 0
+                for m in re.finditer(rb"(?<!\S)BT\s.*?\sET(?!\S)", cola, re.S):
+                    bloques.append(m.group())
+                    fin = m.end()
+                resto = cola[fin:]
+                i = re.search(rb"(?<!\S)BT\s", resto)
+                cola = resto[i.start():] if i else resto[-4:]
+            cola += b"\n"
+        solo_texto = DecodedStreamObject()
+        solo_texto.set_data(b"\n".join(bloques))
+        pag[NameObject("/Contents")] = solo_texto
+        return pag.extract_text() or ""
+    except Exception:
+        return ""
+
+
 def leer_texto(pdf):
     """(texto de la página, etiquetas de la retícula geográfica) del PDF. Cada etiqueta es (x, y, valor, eje) en
     puntos desde la esquina superior izquierda de la página (como la dibuja GDAL), con el centro del rótulo;
@@ -67,7 +114,9 @@ def leer_texto(pdf):
 
         texto = pag.extract_text(visitor_text=visitar) or ""
     except Exception:
-        texto = ""
+        etiquetas = []
+        texto = _texto_pesado(pdf)
+    texto = texto.replace("\x00", "")          # hay fuentes de dos bytes que salen con un nulo entre letra y letra
     _textos[pdf] = (texto, etiquetas)
     return _textos[pdf]
 
@@ -81,7 +130,8 @@ def sistema(pdf, geom4686):
     alto = texto.upper()
     origenes = re.findall(r"(\d{2})\s*[°º]\s*0?4\s*['’´]\s*(\d{2})[\.,]\d+", texto)
     magna = "MAGNA" in alto or any(s == "39" for _, s in origenes)
-    bogota = not magna and ("INTERNACIONAL" in alto or "HAYFORD" in alto or any(s == "51" for _, s in origenes))
+    # «Internacional» a secas no basta: la leyenda trae «Límite Internacional» (220BIS, 239BIS, 258BIS, 277BIS)
+    bogota = not magna and (re.search(r"(ESFEROIDE|ELIPSOIDE)INTERNACIONAL|INTERNACIONAL19\d\d|HAYFORD", alto) or any(s == "51" for _, s in origenes))
     grados = [int(g) for g, s in origenes if int(g) in ZONAS and (s == "39") == magna] or \
              [int(g) for g, _ in origenes if int(g) in ZONAS]
     # La nota puede nombrar varios orígenes (p. ej. la 64 cita el de Bogotá y el del Oeste): manda la forma de la
@@ -103,8 +153,8 @@ def sistema(pdf, geom4686):
     else:
         epsg = ZONAS[zona][0]
         if not magna:
-            aviso = ("el PDF no dice el datum: se supuso MAGNA-SIRGAS (si el mapa es antiguo puede quedar corrido "
-                     "unos cientos de metros)")
+            aviso = ("no se pudo leer el datum en el PDF: se supuso MAGNA-SIRGAS (si el mapa está en Datum Bogotá, "
+                     "queda corrido menos de 30 m)")
     return epsg, esquinas, aviso, irregular
 
 
